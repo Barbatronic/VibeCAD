@@ -72,6 +72,26 @@ describe('paramètres du projet', () => {
     expect(applyParameters(out)).toBe(out);
   });
 
+  it('une distance horizontale devenue négative inverse la cote au lieu d’être ignorée', () => {
+    const { doc, ids } = buildPlateDocument();
+    const part = doc.parts[0]!;
+    const sketch = part.features.find((f) => f.id === ids.sketch2);
+    if (sketch?.type !== 'sketch') throw new Error('esquisse attendue');
+    const dx = sketch.params.constraints.find((c) => c.type === 'distanceX')!;
+    const withX = (x: string) => ({ ...doc, parameters: [{ name: 'x', expression: x }], parts: [{ ...part, features: part.features.map((f) => (f.id === sketch.id ? { ...sketch, params: { ...sketch.params, constraints: sketch.params.constraints.map((c) => (c.id === dx.id ? { ...c, expression: 'x' } : c)) } } : f)) }] });
+    const find = (d: ReturnType<typeof applyParameters>) => {
+      const f = d.parts[0]!.features.find((x) => x.id === sketch.id)!;
+      return f.type === 'sketch' ? f.params.constraints.find((c) => c.id === dx.id) : undefined;
+    };
+    const a = 'a' in dx ? dx.a : '';
+    const b = 'b' in dx ? dx.b : '';
+    const neg = applyParameters(withX('-12'));
+    expect(find(neg)).toMatchObject({ a: b, b: a, value: 12, expression: '-(x)' });
+    // Retour du bon côté : la cote reprend son sens et son équation d'origine.
+    const back = applyParameters({ ...neg, parameters: [{ name: 'x', expression: '7' }] });
+    expect(find(back)).toMatchObject({ a, b, value: 7, expression: 'x' });
+  });
+
   it('sont conservés dans le fichier, avec les équations des étapes et des cotes (schéma respecté)', () => {
     const { doc, ids } = buildPlateDocument();
     const part = doc.parts[0]!;

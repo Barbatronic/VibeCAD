@@ -109,7 +109,14 @@ export function applyParameters(doc: CadDocument): CadDocument {
         const constraints = next.params.constraints.map((c) => {
           if (!('value' in c) || !c.expression) return c;
           const r = evaluateExpression(c.expression, values);
-          if (!r.ok || r.value < 0 || r.value === c.value) return c;
+          if (!r.ok) return c;
+          // Distance horizontale ou verticale devenue négative : le point est passé de l'autre côté,
+          // la cote s'inverse (points échangés, équation de signe opposé) au lieu d'être ignorée.
+          if (r.value < 0 && (c.type === 'distanceX' || c.type === 'distanceY')) {
+            constraintsChanged = true;
+            return { ...c, a: c.b, b: c.a, value: -r.value, expression: negateExpression(c.expression) };
+          }
+          if (r.value < 0 || r.value === c.value) return c;
           constraintsChanged = true;
           return { ...c, value: r.value };
         });
@@ -126,6 +133,23 @@ export function applyParameters(doc: CadDocument): CadDocument {
     return { ...part, features };
   });
   return changed ? { ...doc, parts } : doc;
+}
+
+/** Équation de signe opposé : « -(e) », ou « e » si elle s'écrivait déjà « -(e) ». */
+export function negateExpression(expr: string): string {
+  const t = expr.trim();
+  const m = /^-\((.*)\)$/.exec(t);
+  if (m) {
+    // Les parenthèses ouvertes après « - » ne doivent se fermer qu'à la fin : « -(a)+(b) » ne s'enlève pas.
+    let depth = 0;
+    let wraps = true;
+    for (let i = 1; i < t.length - 1 && wraps; i++) {
+      if (t[i] === '(') depth++;
+      else if (t[i] === ')' && --depth === 0) wraps = false;
+    }
+    if (wraps) return m[1]!;
+  }
+  return `-(${t})`;
 }
 
 const usesName = (expr: string, name: string) => expressionNames(expr).includes(name.toLowerCase());
