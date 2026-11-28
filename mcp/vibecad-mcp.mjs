@@ -47,17 +47,18 @@ const shapesSchema = {
     'arc { center, start, end } (sens trigonométrique) → alias, .center, .start, .end. ' +
     'point { at } (ex. centre d’un perçage) → alias. ' +
     'text { at, text, height, angle? }. ' +
-    'Formes exactes (vrais segments et arcs, sans cotes ; alias = 1re courbe, alias.c0, .c1… chaque courbe) : ' +
-    'rectangle avec radius (coins arrondis) ; polygon avec corner_radius (un rayon, ou un par sommet, 0 = vif) ; ' +
-    'regular_polygon { center, sides, radius (sommets) | across_flats (entre plats), angle° du 1er sommet (défaut 90), corner_radius? } ; ' +
-    'slot { from, to (centres des bouts), width } (oblong). ' +
+    'Formes exactes (vrais segments et arcs ; alias = 1re courbe, alias.c0, .c1… chaque courbe) : ' +
+    'rectangle avec radius (coins arrondis ; cotes alias.width, .height, .radius) ; polygon avec corner_radius (un rayon, ou un par sommet, 0 = vif ; non coté) ; ' +
+    'regular_polygon { center, sides, radius (sommets) | across_flats (entre plats), angle° du 1er sommet (défaut 90), corner_radius? } → alias.center, alias.circle (construction), cotes alias.diameter (cercle des sommets, ou des centres des arrondis) et alias.corner_radius ; ' +
+    'slot { from, to (centres des bouts), width } (oblong) → alias.from, alias.to (centres), cote alias.width. ' +
     'boolean { op:"union"|"difference"|"intersection", shapes:[rectangle|circle|polygon|regular_polygon|slot|boolean…] } : un seul contour propre ' +
     '(difference = 1re forme moins les suivantes ; une forme entièrement dedans devient un trou). ' +
     'Courbes lisses : ellipse { center, rx, ry, angle°? } ; spline { points:[[x,y],…], closed (défaut true) } passant par les points (lissage sans centaines de points). ' +
     'offset { of: alias d’une courbe d’un contour fermé déjà dessiné, distance (+ vers l’extérieur, − vers l’intérieur) } : contour décalé lié à l’original (segments, arcs, cercles). ' +
     'Les contours d’une esquisse ne doivent pas se chevaucher : combiner des formes qui se touchent avec boolean. ' +
     'Options : dimensions (défaut true : cotes de taille et de position par rapport à l’origine ; pour polygon, horizontales/verticales), construction:true (ignorée pour le volume). ' +
-    'Paramétrique : width/height du rectangle et diameter/radius du cercle acceptent une équation de paramètres ("longueur") ; leurs cotes sont nommées alias.width, alias.height, alias.diameter.',
+    'Paramétrique : tailles (width, height, diameter, radius, across_flats, corner_radius d’un polygone régulier) et positions (at, center, from, to : chaque coordonnée) acceptent une équation de paramètres ("longueur", ["L/2", 0]). ' +
+    'Les formes cotées (rectangle, circle, slot, regular_polygon, point, ellipse) suivent ensuite les paramètres ; ailleurs (boolean, polygon, line, arc, spline, offset, formes sans dimensions) l’équation est calculée une fois et la réponse le signale dans notes.',
   items: {
     type: 'object',
     properties: {

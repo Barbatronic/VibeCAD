@@ -69,11 +69,6 @@ function deepMerge<T>(base: T, patch: unknown): T {
 
 const str = (args: Args, key: string): string | undefined => (typeof args[key] === 'string' ? (args[key] as string) : undefined);
 const num = (v: unknown, what: string): number => (typeof v === 'number' && Number.isFinite(v) ? v : fail(`${what} : nombre attendu.`));
-const vec2 = (v: unknown, what: string): { x: number; y: number } => {
-  if (Array.isArray(v) && v.length === 2) return { x: num(v[0], what), y: num(v[1], what) };
-  if (v && typeof v === 'object' && 'x' in v && 'y' in v) return { x: num((v as { x: unknown }).x, what), y: num((v as { y: unknown }).y, what) };
-  return fail(`${what} : point [x, y] attendu.`);
-};
 
 /**
  * Cote ou champ : un nombre, ou une équation qui utilise des paramètres du projet (« largeur/2 »),
@@ -96,52 +91,96 @@ const vec3 = (v: unknown, what: string): { x: number; y: number; z: number } => 
   return fail(`${what} : {x, y, z} ou [x, y, z] attendu.`);
 };
 
-const radiusArg = (v: unknown, what: string): number | number[] => {
-  if (v === undefined) return 0;
-  if (Array.isArray(v)) return v.map((x, i) => num(x, `${what}[${i}]`));
-  return num(v, what);
-};
-
 /** Cote liée à une équation (rien à faire sans équation). */
 function withExpression(sketch: SketchParams, constraintId: string, expression: string | undefined): SketchParams {
   if (!expression) return sketch;
   return updateConstraint(sketch, constraintId, { expression } as never);
 }
 
+/** Valeur d'une cote, avec l'équation qui la donne si elle utilise des paramètres. */
+type Dim = { value: number; expression?: string };
+type Pos = { x: Dim; y: Dim };
+
+/** Point dont chaque coordonnée est un nombre ou une équation (« [\"largeur/2\", 0] »). */
+function pos2(v: unknown, what: string, scope: ReadonlyMap<string, number>): Pos {
+  const pair = Array.isArray(v) && v.length === 2 ? v : v && typeof v === 'object' && 'x' in v && 'y' in v ? [(v as Args).x, (v as Args).y] : fail(`${what} : point [x, y] attendu.`);
+  return { x: dimArg(pair[0], `${what}[0]`, scope), y: dimArg(pair[1], `${what}[1]`, scope) };
+}
+const at2 = (p: Pos) => ({ x: p.x.value, y: p.y.value });
+const linked = (...dims: Dim[]) => dims.some((d) => d.expression);
+
+/** Valeur calculée à partir d'autres cotes ; l'équation suit si l'une d'elles en a une. */
+function derived(value: number, parts: Dim[], build: (...terms: string[]) => string): Dim {
+  return linked(...parts) ? { value, expression: build(...parts.map((d) => `(${d.expression ?? d.value})`)) } : { value };
+}
+
+/**
+ * Lecture des nombres d'une forme exacte non contrainte (booléen, polygone arrondi…) : les équations
+ * sont acceptées mais calculées une seule fois ; `frozen` liste les champs concernés.
+ */
+interface ExactCtx {
+  scope: ReadonlyMap<string, number>;
+  frozen: string[];
+}
+const xNum = (ctx: ExactCtx, v: unknown, what: string): number => {
+  const d = dimArg(v, what, ctx.scope);
+  if (d.expression) ctx.frozen.push(what);
+  return d.value;
+};
+const xVec = (ctx: ExactCtx, v: unknown, what: string): { x: number; y: number } => {
+  const p = pos2(v, what, ctx.scope);
+  if (linked(p.x, p.y)) ctx.frozen.push(what);
+  return at2(p);
+};
+const xRadius = (ctx: ExactCtx, v: unknown, what: string): number | number[] => {
+  if (v === undefined) return 0;
+  if (Array.isArray(v)) return v.map((x, i) => xNum(ctx, x, `${what}[${i}]`));
+  return xNum(ctx, v, what);
+};
+
+/** Rayon du cercle passant par les sommets d'un polygone régulier (rayon ou largeur entre plats). */
+function regularRadius(sh: Args, sides: number, where: string, scope: ReadonlyMap<string, number>): Dim {
+  if (sh.across_flats === undefined) return dimArg(sh.radius, `${where}.radius`, scope);
+  const k = 1 / Math.cos(Math.PI / sides);
+  const af = dimArg(sh.across_flats, `${where}.across_flats`, scope);
+  return derived((af.value / 2) * k, [af], (a) => `${a}/2*${k}`);
+}
+
 /** Forme fermée décrite par l'assistant → contour exact (segments, arcs) et matière, pour les booléens. */
-function operandOf(sh: Args, where: string): Operand {
+function operandOf(sh: Args, where: string, ctx: ExactCtx): Operand {
   switch (sh.type) {
     case 'rectangle': {
-      const w = num(sh.width, `${where}.width`);
-      const h = num(sh.height, `${where}.height`);
-      const at = vec2(sh.at ?? [0, 0], `${where}.at`);
+      const w = xNum(ctx, sh.width, `${where}.width`);
+      const h = xNum(ctx, sh.height, `${where}.height`);
+      const at = xVec(ctx, sh.at ?? [0, 0], `${where}.at`);
       const c1 = sh.centered === true ? { x: at.x - w / 2, y: at.y - h / 2 } : at;
-      return simpleOperand(rectanglePrims(c1, w, h, sh.radius === undefined ? 0 : num(sh.radius, `${where}.radius`)));
+      return simpleOperand(rectanglePrims(c1, w, h, sh.radius === undefined ? 0 : xNum(ctx, sh.radius, `${where}.radius`)));
     }
     case 'circle': {
-      const d = sh.diameter !== undefined ? num(sh.diameter, `${where}.diameter`) : 2 * num(sh.radius, `${where}.radius`);
-      return simpleOperand([circlePrim(vec2(sh.center ?? [0, 0], `${where}.center`), d / 2)]);
+      const d = sh.diameter !== undefined ? xNum(ctx, sh.diameter, `${where}.diameter`) : 2 * xNum(ctx, sh.radius, `${where}.radius`);
+      return simpleOperand([circlePrim(xVec(ctx, sh.center ?? [0, 0], `${where}.center`), d / 2)]);
     }
     case 'polygon': {
       if (!Array.isArray(sh.points) || sh.points.length < 3) fail(`${where}.points : au moins 3 points [x, y].`);
-      const pts = (sh.points as unknown[]).map((pt, k) => vec2(pt, `${where}.points[${k}]`));
-      return simpleOperand(roundedPolygon(pts, radiusArg(sh.corner_radius, `${where}.corner_radius`)));
+      const pts = (sh.points as unknown[]).map((pt, k) => xVec(ctx, pt, `${where}.points[${k}]`));
+      return simpleOperand(roundedPolygon(pts, xRadius(ctx, sh.corner_radius, `${where}.corner_radius`)));
     }
     case 'regular_polygon': {
       const sides = Math.round(num(sh.sides, `${where}.sides`));
       if (sides < 3) fail(`${where}.sides : 3 côtés au moins.`);
       // Rayon du cercle passant par les sommets, ou largeur entre plats (across_flats, comme une clé).
-      const r = sh.across_flats !== undefined ? num(sh.across_flats, `${where}.across_flats`) / 2 / Math.cos(Math.PI / sides) : num(sh.radius, `${where}.radius`);
-      const pts = regularPolygonPoints(vec2(sh.center ?? [0, 0], `${where}.center`), sides, r, sh.angle === undefined ? 90 : num(sh.angle, `${where}.angle`));
-      return simpleOperand(roundedPolygon(pts, radiusArg(sh.corner_radius, `${where}.corner_radius`)));
+      const r = regularRadius(sh, sides, where, ctx.scope);
+      if (r.expression) ctx.frozen.push(`${where}.${sh.across_flats === undefined ? 'radius' : 'across_flats'}`);
+      const pts = regularPolygonPoints(xVec(ctx, sh.center ?? [0, 0], `${where}.center`), sides, r.value, sh.angle === undefined ? 90 : num(sh.angle, `${where}.angle`));
+      return simpleOperand(roundedPolygon(pts, xRadius(ctx, sh.corner_radius, `${where}.corner_radius`)));
     }
     case 'slot':
-      return simpleOperand(slotPrims(vec2(sh.from, `${where}.from`), vec2(sh.to, `${where}.to`), num(sh.width, `${where}.width`)));
+      return simpleOperand(slotPrims(xVec(ctx, sh.from, `${where}.from`), xVec(ctx, sh.to, `${where}.to`), xNum(ctx, sh.width, `${where}.width`)));
     case 'boolean': {
       const op = sh.op;
       if (op !== 'union' && op !== 'difference' && op !== 'intersection') fail(`${where}.op : "union", "difference" ou "intersection".`);
       if (!Array.isArray(sh.shapes) || sh.shapes.length < 1) fail(`${where}.shapes : formes à combiner attendues.`);
-      return booleanOperand(op as BoolOp, (sh.shapes as Args[]).map((x, k) => operandOf(x, `${where}.shapes[${k}]`)));
+      return booleanOperand(op as BoolOp, (sh.shapes as Args[]).map((x, k) => operandOf(x, `${where}.shapes[${k}]`, ctx)));
     }
     default:
       return fail(`${where} : forme « ${String(sh.type)} » impossible dans un booléen (rectangle, circle, polygon, regular_polygon, slot ou boolean).`);
@@ -934,21 +973,58 @@ export class McpBridge {
   /**
    * Ajoute des formes à une esquisse. Chaque forme peut porter un `id` (alias) : ses éléments sont
    * alors nommés `alias`, `alias.bottom`, `alias.center`… pour les contraintes qui suivent.
+   * Cotes et positions acceptent des équations (paramètres du projet). Les formes exactes que l'on
+   * sait contraindre (oblong, rectangle arrondi, polygone régulier) suivent les paramètres ; les
+   * autres (booléen, polygone arrondi libre…) calculent leurs équations une fois, signalé dans `notes`.
    */
-  private addShapes(sketch: SketchParams, shapes: unknown, aliases: Record<string, string>): SketchParams {
+  private addShapes(sketch: SketchParams, shapes: unknown, aliases: Record<string, string>, notes: string[] = []): SketchParams {
     if (shapes === undefined) return sketch;
     if (!Array.isArray(shapes)) fail('shapes : tableau attendu.');
     let s = sketch;
     const scope = this.parameterValues();
     const name = (sh: Args, i: number) => (typeof sh.id === 'string' ? sh.id : `${String(sh.type)}${i + 1}`);
-    const position = (point: string, at: { x: number; y: number }) => {
-      if (Math.abs(at.x) < 1e-9 && Math.abs(at.y) < 1e-9) return void (s = addConstraint(s, { type: 'coincident', a: ORIGIN_POINT_ID, b: point }).sketch);
-      s = addConstraint(s, Math.abs(at.x) < 1e-9 ? { type: 'pointOn', point, curve: AXIS_Y_ID } : at.x > 0 ? { type: 'distanceX', a: ORIGIN_POINT_ID, b: point, value: at.x } : { type: 'distanceX', a: point, b: ORIGIN_POINT_ID, value: -at.x }).sketch;
-      s = addConstraint(s, Math.abs(at.y) < 1e-9 ? { type: 'pointOn', point, curve: AXIS_X_ID } : at.y > 0 ? { type: 'distanceY', a: ORIGIN_POINT_ID, b: point, value: at.y } : { type: 'distanceY', a: point, b: ORIGIN_POINT_ID, value: -at.y }).sketch;
+    const constrain = (c: NewConstraint, dim?: Dim): string => {
+      const r = addConstraint(s, (dim?.expression ? { ...c, expression: dim.expression } : c) as NewConstraint);
+      s = r.sketch;
+      return r.id;
     };
+    const entity = (id: string) => s.entities.find((e) => e.id === id)!;
+    const pointXY = (id: string) => entity(id) as unknown as { x: number; y: number };
+    /** Coordonnée x (ou y) d'un point par rapport à l'origine : sur l'axe si elle vaut 0, sinon cotée. */
+    const placeAxis = (point: string, d: Dim, axis: 'x' | 'y') => {
+      if (!d.expression && Math.abs(d.value) < 1e-9) return void constrain({ type: 'pointOn', point, curve: axis === 'x' ? AXIS_Y_ID : AXIS_X_ID });
+      const type = axis === 'x' ? 'distanceX' : 'distanceY';
+      if (d.value >= 0) constrain({ type, a: ORIGIN_POINT_ID, b: point, value: d.value }, d);
+      else constrain({ type, a: point, b: ORIGIN_POINT_ID, value: -d.value }, d.expression ? { value: -d.value, expression: `-(${d.expression})` } : undefined);
+    };
+    const position = (point: string, at: Pos) => {
+      if (!linked(at.x, at.y) && Math.abs(at.x.value) < 1e-9 && Math.abs(at.y.value) < 1e-9) return void constrain({ type: 'coincident', a: ORIGIN_POINT_ID, b: point });
+      placeAxis(point, at.x, 'x');
+      placeAxis(point, at.y, 'y');
+    };
+    /** Raccords d'un contour exact : chaque segment tangent aux arcs qu'il touche, arcs de même rayon. */
+    const joinCurves = (curves: string[]) => {
+      const lines = curves.map(entity).filter((e) => e.type === 'line') as { id: string; a: string; b: string }[];
+      const arcs = curves.map(entity).filter((e) => e.type === 'arc') as { id: string; center: string; start: string; end: string }[];
+      for (const l of lines) for (const a of arcs) if ([l.a, l.b].some((p) => p === a.start || p === a.end)) constrain({ type: 'tangent', a: l.id, b: a.id });
+      for (let k = 1; k < arcs.length; k++) constrain({ type: 'equal', a: arcs[k - 1]!.id, b: arcs[k]!.id });
+      return { lines, arcs };
+    };
+    const horizontalLine = (l: { a: string; b: string }) => Math.abs(pointXY(l.a).y - pointXY(l.b).y) < 1e-9;
+    const verticalLine = (l: { a: string; b: string }) => Math.abs(pointXY(l.a).x - pointXY(l.b).x) < 1e-9;
+
     (shapes as Args[]).forEach((sh, i) => {
       const alias = name(sh, i);
       const dims = sh.dimensions !== false;
+      const frozenHere: string[] = [];
+      const pos = (v: unknown, what: string) => pos2(v, `${alias}.${what}`, scope);
+      const dim = (v: unknown, what: string) => dimArg(v, `${alias}.${what}`, scope);
+      /** Point d'une forme non cotée : une équation n'est calculée qu'une fois. */
+      const loosePoint = (v: unknown, what: string) => {
+        const p = pos(v, what);
+        if (linked(p.x, p.y)) frozenHere.push(`${alias}.${what}`);
+        return at2(p);
+      };
       const markConstruction = (ids: string[]) => {
         if (sh.construction !== true) return;
         const set = new Set(ids);
@@ -959,18 +1035,157 @@ export class McpBridge {
         s = r.sketch;
         aliases[alias] = r.curves[0]!;
         r.curves.forEach((id, k) => (aliases[`${alias}.c${k}`] = id));
+        return r.curves;
       };
-      const rounded = (sh.type === 'rectangle' && sh.radius !== undefined && sh.radius !== 0) || (sh.type === 'polygon' && sh.corner_radius !== undefined && sh.corner_radius !== 0);
-      if (rounded || sh.type === 'slot' || sh.type === 'regular_polygon') return exact(operandOf(sh, alias).prims);
+      /** Forme exacte posée telle quelle, sans contrainte : ses équations sont figées. */
+      const loose = () => {
+        const ctx: ExactCtx = { scope, frozen: frozenHere };
+        const r = operandOf(sh, alias, ctx);
+        if (!r.prims.length) fail(`${alias} : le résultat du booléen est vide.`);
+        exact(r.prims);
+      };
+
       switch (sh.type) {
-        case 'boolean': {
-          const r = operandOf(sh, alias);
-          if (!r.prims.length) fail(`${alias} : le résultat du booléen est vide.`);
-          exact(r.prims);
+        case 'boolean':
+          loose();
+          break;
+        case 'polygon': {
+          if (sh.corner_radius !== undefined && sh.corner_radius !== 0) {
+            loose();
+            break;
+          }
+          if (!Array.isArray(sh.points) || sh.points.length < 3) fail('polygon.points : au moins 3 points [x, y].');
+          const pts = (sh.points as unknown[]).map((p, k) => loosePoint(p, `points[${k}]`));
+          const r = addClosedPolyline(s, pts);
+          s = r.sketch;
+          r.lineIds.forEach((id, k) => {
+            const line = entity(id) as { a: string; b: string };
+            aliases[`${alias}.l${k}`] = id;
+            aliases[`${alias}.p${k}`] = line.a;
+            if (dims && horizontalLine(line)) constrain({ type: 'horizontal', line: id });
+            else if (dims && verticalLine(line)) constrain({ type: 'vertical', line: id });
+          });
+          markConstruction(r.lineIds);
+          break;
+        }
+        case 'slot': {
+          const from = pos(sh.from, 'from');
+          const to = pos(sh.to, 'to');
+          const W = dim(sh.width, 'width');
+          const a = at2(from);
+          const b = at2(to);
+          // Bouts confondus : l'oblong n'est qu'un cercle, posé tel quel.
+          if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) {
+            loose();
+            break;
+          }
+          const { arcs } = joinCurves(exact(slotPrims(a, b, W.value)));
+          const near = (id: string, p: { x: number; y: number }) => Math.hypot(pointXY(id).x - p.x, pointXY(id).y - p.y) < 1e-6;
+          const arcFrom = arcs.find((x) => near(x.center, a))!;
+          const arcTo = arcs.find((x) => x !== arcFrom)!;
+          Object.assign(aliases, { [`${alias}.from`]: arcFrom.center, [`${alias}.to`]: arcTo.center, [`${alias}.arc_from`]: arcFrom.id, [`${alias}.arc_to`]: arcTo.id });
+          if (dims) {
+            aliases[`${alias}.width`] = constrain({ type: 'diameter', circle: arcFrom.id, value: W.value }, W);
+            position(arcFrom.center, from);
+            position(arcTo.center, to);
+          }
+          break;
+        }
+        case 'rectangle': {
+          const W = dim(sh.width, 'width');
+          const H = dim(sh.height, 'height');
+          const at = pos(sh.at ?? [0, 0], 'at');
+          const centered = sh.centered === true;
+          const half = (c: Dim, size: Dim) => (!c.expression && Math.abs(c.value) < 1e-9 ? derived(-size.value / 2, [size], (z) => `-${z}/2`) : derived(c.value - size.value / 2, [c, size], (p, z) => `${p}-${z}/2`));
+          const c1: Pos = centered ? { x: half(at.x, W), y: half(at.y, H) } : at;
+          const corner = at2(c1);
+          const R = sh.radius === undefined ? { value: 0 } : dim(sh.radius, 'radius');
+          if (R.value > 1e-9) {
+            // Rayon de la moitié du côté (ou plus) : les côtés disparaissent, la forme reste figée.
+            if (R.value >= Math.min(W.value, H.value) / 2 - 1e-9) {
+              loose();
+              break;
+            }
+            const { lines, arcs } = joinCurves(exact(rectanglePrims(corner, W.value, H.value, R.value)));
+            const hs = lines.filter(horizontalLine).sort((p, q) => pointXY(p.a).y - pointXY(q.a).y);
+            const vs = lines.filter(verticalLine).sort((p, q) => pointXY(p.a).x - pointXY(q.a).x);
+            const [bottom, top] = [hs[0]!, hs[1]!];
+            const [left, right] = [vs[0]!, vs[1]!];
+            Object.assign(aliases, { [`${alias}.bottom`]: bottom.id, [`${alias}.right`]: right.id, [`${alias}.top`]: top.id, [`${alias}.left`]: left.id });
+            for (const l of hs) constrain({ type: 'horizontal', line: l.id });
+            for (const l of vs) constrain({ type: 'vertical', line: l.id });
+            if (dims) {
+              aliases[`${alias}.radius`] = constrain({ type: 'radius', circle: arcs[0]!.id, value: R.value }, R);
+              aliases[`${alias}.width`] = constrain({ type: 'distanceX', a: left.a, b: right.a, value: W.value }, W);
+              aliases[`${alias}.height`] = constrain({ type: 'distanceY', a: bottom.a, b: top.a, value: H.value }, H);
+              placeAxis(left.a, c1.x, 'x');
+              placeAxis(bottom.a, c1.y, 'y');
+            }
+            break;
+          }
+          const r = addRectangle(s, corner, { x: corner.x + W.value, y: corner.y + H.value });
+          s = r.sketch;
+          const [bottom, right, top, left] = r.lines;
+          const [bl, br, tr, tl] = r.corners;
+          Object.assign(aliases, { [`${alias}.bottom`]: bottom, [`${alias}.right`]: right, [`${alias}.top`]: top, [`${alias}.left`]: left, [`${alias}.bl`]: bl, [`${alias}.br`]: br, [`${alias}.tr`]: tr, [`${alias}.tl`]: tl });
+          if (dims) {
+            aliases[`${alias}.width`] = constrain({ type: 'length', line: bottom!, value: W.value }, W);
+            aliases[`${alias}.height`] = constrain({ type: 'length', line: right!, value: H.value }, H);
+            if (centered && !linked(at.x, at.y) && Math.abs(at.x.value) < 1e-9 && Math.abs(at.y.value) < 1e-9) constrain({ type: 'symmetric', a: bl!, b: tr!, about: ORIGIN_POINT_ID });
+            else position(bl!, c1);
+          }
+          markConstruction(r.lines);
+          break;
+        }
+        case 'regular_polygon': {
+          const n = Math.round(num(sh.sides, `${alias}.sides`));
+          if (n < 3) fail(`${alias}.sides : 3 côtés au moins.`);
+          if (Array.isArray(sh.corner_radius)) {
+            loose();
+            break;
+          }
+          const k = 1 / Math.cos(Math.PI / n);
+          const R = regularRadius(sh, n, alias, scope);
+          const C = pos(sh.center ?? [0, 0], 'center');
+          const angle = sh.angle === undefined ? 90 : num(sh.angle, `${alias}.angle`);
+          const r = sh.corner_radius === undefined ? { value: 0 } : dim(sh.corner_radius, 'corner_radius');
+          const rounded = r.value > 1e-9;
+          if (!rounded && r.expression) frozenHere.push(`${alias}.corner_radius`);
+          const pts = regularPolygonPoints(at2(C), n, R.value, angle);
+          const curves = exact(roundedPolygon(pts, r.value));
+          const { lines, arcs } = joinCurves(curves);
+          for (let j = 1; j < lines.length; j++) constrain({ type: 'equal', a: lines[j - 1]!.id, b: lines[j]!.id });
+          // Cercle de construction par les sommets (ou par les centres des arrondis).
+          const ring = rounded ? derived(2 * (R.value - r.value * k), [R, r], (a, b) => `2*(${a}-${b}*${k})`) : derived(2 * R.value, [R], (a) => `2*${a}`);
+          const circle = addCircle(s, at2(C), ring.value / 2);
+          s = { ...circle.sketch, entities: circle.sketch.entities.map((e) => (e.id === circle.circleId ? { ...e, construction: true } : e)) };
+          const onRing = rounded ? arcs.map((a) => a.center) : lines.map((l) => l.a);
+          for (const p of onRing) constrain({ type: 'pointOn', point: p, curve: circle.circleId });
+          // Orientation : un côté horizontal ou vertical, sinon le rayon vers le premier sommet.
+          const straight = lines.find(horizontalLine) ?? lines.find(verticalLine);
+          if (straight) constrain({ type: horizontalLine(straight) ? 'horizontal' : 'vertical', line: straight.id });
+          else {
+            const ray = nextLocalId('l', s.entities.map((e) => e.id));
+            s = { ...s, entities: [...s.entities, { id: ray, type: 'line', a: circle.center, b: onRing[0]!, construction: true }] };
+            const p0 = pointXY(onRing[0]!);
+            const c0 = at2(C);
+            const deg = Math.abs((Math.atan2(p0.y - c0.y, p0.x - c0.x) * 180) / Math.PI);
+            if (deg < 1e-6 || Math.abs(deg - 180) < 1e-6) constrain({ type: 'horizontal', line: ray });
+            else if (Math.abs(deg - 90) < 1e-6) constrain({ type: 'vertical', line: ray });
+            else constrain({ type: 'angle', a: AXIS_X_ID, b: ray, value: deg });
+          }
+          Object.assign(aliases, { [`${alias}.center`]: circle.center, [`${alias}.circle`]: circle.circleId });
+          lines.forEach((l, j) => (aliases[`${alias}.l${j}`] = l.id));
+          if (dims) {
+            aliases[`${alias}.diameter`] = constrain({ type: 'diameter', circle: circle.circleId, value: ring.value }, ring);
+            if (rounded) aliases[`${alias}.corner_radius`] = constrain({ type: 'radius', circle: arcs[0]!.id, value: r.value }, r);
+            position(circle.center, C);
+          }
           break;
         }
         case 'ellipse': {
-          const c = vec2(sh.center ?? [0, 0], 'ellipse.center');
+          const C = pos(sh.center ?? [0, 0], 'center');
+          const c = at2(C);
           const rx = num(sh.rx, 'ellipse.rx');
           const ry = num(sh.ry, 'ellipse.ry');
           const ang = ((sh.angle === undefined ? 0 : num(sh.angle, 'ellipse.angle')) * Math.PI) / 180;
@@ -980,13 +1195,14 @@ export class McpBridge {
           const r = addEllipse(s, c, { x: c.x + major * Math.cos(dir), y: c.y + major * Math.sin(dir) }, Math.min(rx, ry));
           s = r.sketch;
           Object.assign(aliases, { [alias]: r.ellipseId, [`${alias}.center`]: r.center });
-          if (dims) position(r.center, c);
+          if (dims) position(r.center, C);
+          else if (linked(C.x, C.y)) frozenHere.push(`${alias}.center`);
           markConstruction([r.ellipseId]);
           break;
         }
         case 'spline': {
           if (!Array.isArray(sh.points) || sh.points.length < 2) fail('spline.points : au moins 2 points [x, y].');
-          const pts = (sh.points as unknown[]).map((pt, k) => vec2(pt, `spline.points[${k}]`));
+          const pts = (sh.points as unknown[]).map((pt, k) => loosePoint(pt, `points[${k}]`));
           const closed = sh.closed !== false;
           if (closed && pts.length < 3) fail('spline fermée : au moins 3 points.');
           const r = addSpline(s, pts, closed);
@@ -1000,99 +1216,56 @@ export class McpBridge {
           const ref = typeof sh.of === 'string' ? sh.of : fail('offset.of : alias ou identifiant d’une courbe du contour à décaler.');
           const found = loopOfCurve(s, aliases[ref] ?? ref);
           if ('error' in found) return fail(`offset : ${found.error}`);
-          const r = addOffsetLoop(s, found.loop, num(sh.distance, 'offset.distance'), sh.construction === true);
+          const D = dim(sh.distance, 'distance');
+          if (D.expression) frozenHere.push(`${alias}.distance`);
+          const r = addOffsetLoop(s, found.loop, D.value, sh.construction === true);
           if ('error' in r) return fail(`offset : ${r.error}`);
           s = r.sketch;
           aliases[alias] = r.curves[0]!;
           r.curves.forEach((id, k) => (aliases[`${alias}.c${k}`] = id));
           break;
         }
-        case 'rectangle': {
-          const W = dimArg(sh.width, 'rectangle.width', scope);
-          const H = dimArg(sh.height, 'rectangle.height', scope);
-          const w = W.value;
-          const h = H.value;
-          const at = vec2(sh.at ?? [0, 0], 'rectangle.at');
-          const centered = sh.centered === true;
-          const c1 = centered ? { x: at.x - w / 2, y: at.y - h / 2 } : at;
-          const r = addRectangle(s, c1, { x: c1.x + w, y: c1.y + h });
-          s = r.sketch;
-          const [bottom, right, top, left] = r.lines;
-          const [bl, br, tr, tl] = r.corners;
-          Object.assign(aliases, { [`${alias}.bottom`]: bottom, [`${alias}.right`]: right, [`${alias}.top`]: top, [`${alias}.left`]: left, [`${alias}.bl`]: bl, [`${alias}.br`]: br, [`${alias}.tr`]: tr, [`${alias}.tl`]: tl });
-          if (dims) {
-            const cw = addConstraint(s, { type: 'length', line: bottom, value: w });
-            s = withExpression(cw.sketch, cw.id, W.expression);
-            const ch = addConstraint(s, { type: 'length', line: right, value: h });
-            s = withExpression(ch.sketch, ch.id, H.expression);
-            aliases[`${alias}.width`] = cw.id;
-            aliases[`${alias}.height`] = ch.id;
-            if (centered && Math.abs(at.x) < 1e-9 && Math.abs(at.y) < 1e-9) s = addConstraint(s, { type: 'symmetric', a: bl, b: tr, about: ORIGIN_POINT_ID }).sketch;
-            else position(bl, c1);
-          }
-          markConstruction(r.lines);
-          break;
-        }
         case 'circle': {
-          const c = vec2(sh.center ?? [0, 0], 'circle.center');
-          const D = sh.diameter !== undefined ? dimArg(sh.diameter, 'circle.diameter', scope) : (() => {
-            const R = dimArg(sh.radius, 'circle.radius', scope);
-            return { value: 2 * R.value, ...(R.expression ? { expression: `2*(${R.expression})` } : {}) };
+          const C = pos(sh.center ?? [0, 0], 'center');
+          const D = sh.diameter !== undefined ? dim(sh.diameter, 'diameter') : (() => {
+            const R = dim(sh.radius, 'radius');
+            return derived(2 * R.value, [R], (a) => `2*${a}`);
           })();
-          const d = D.value;
-          const r = addCircle(s, c, d / 2);
+          const r = addCircle(s, at2(C), D.value / 2);
           s = r.sketch;
           Object.assign(aliases, { [alias]: r.circleId, [`${alias}.center`]: r.center });
           if (dims) {
-            const cd = addConstraint(s, { type: 'diameter', circle: r.circleId, value: d });
-            s = withExpression(cd.sketch, cd.id, D.expression);
-            aliases[`${alias}.diameter`] = cd.id;
-            position(r.center, c);
-          }
+            aliases[`${alias}.diameter`] = constrain({ type: 'diameter', circle: r.circleId, value: D.value }, D);
+            position(r.center, C);
+          } else if (linked(C.x, C.y, D)) frozenHere.push(alias);
           markConstruction([r.circleId]);
           break;
         }
         case 'line': {
-          const r = addLine(s, vec2(sh.from, 'line.from'), vec2(sh.to, 'line.to'));
+          const r = addLine(s, loosePoint(sh.from, 'from'), loosePoint(sh.to, 'to'));
           s = r.sketch;
           Object.assign(aliases, { [alias]: r.lineId, [`${alias}.start`]: r.a, [`${alias}.end`]: r.b });
           markConstruction([r.lineId]);
           break;
         }
-        case 'polygon': {
-          if (!Array.isArray(sh.points) || sh.points.length < 3) fail('polygon.points : au moins 3 points [x, y].');
-          const pts = (sh.points as unknown[]).map((p, k) => vec2(p, `polygon.points[${k}]`));
-          const r = addClosedPolyline(s, pts);
-          s = r.sketch;
-          r.lineIds.forEach((id, k) => {
-            const line = s.entities.find((e) => e.id === id) as { a: string; b: string };
-            aliases[`${alias}.l${k}`] = id;
-            aliases[`${alias}.p${k}`] = line.a;
-            const a = pts[k]!;
-            const b = pts[(k + 1) % pts.length]!;
-            if (dims && Math.abs(a.y - b.y) < 1e-9) s = addConstraint(s, { type: 'horizontal', line: id }).sketch;
-            else if (dims && Math.abs(a.x - b.x) < 1e-9) s = addConstraint(s, { type: 'vertical', line: id }).sketch;
-          });
-          markConstruction(r.lineIds);
-          break;
-        }
         case 'arc': {
-          const r = addArc(s, vec2(sh.center, 'arc.center'), vec2(sh.start, 'arc.start'), vec2(sh.end, 'arc.end'));
+          const r = addArc(s, loosePoint(sh.center, 'center'), loosePoint(sh.start, 'start'), loosePoint(sh.end, 'end'));
           s = r.sketch;
           Object.assign(aliases, { [alias]: r.arcId, [`${alias}.center`]: r.center, [`${alias}.start`]: r.start, [`${alias}.end`]: r.end });
           markConstruction([r.arcId]);
           break;
         }
         case 'point': {
-          const at = vec2(sh.at, 'point.at');
-          const r = addPoint(s, at);
+          const at = pos(sh.at, 'at');
+          const r = addPoint(s, at2(at));
           s = r.sketch;
           aliases[alias] = r.id;
           if (dims) position(r.id, at);
+          else if (linked(at.x, at.y)) frozenHere.push(`${alias}.at`);
           break;
         }
         case 'text': {
-          const r = addText(s, vec2(sh.at ?? [0, 0], 'text.at'), typeof sh.text === 'string' ? sh.text : fail('text.text attendu.'), num(sh.height ?? 10, 'text.height'), typeof sh.angle === 'number' ? sh.angle : 0);
+          const r = addText(s, loosePoint(sh.at ?? [0, 0], 'at'), typeof sh.text === 'string' ? sh.text : fail('text.text attendu.'), num(sh.height ?? 10, 'text.height'), typeof sh.angle === 'number' ? sh.angle : 0);
           s = r.sketch;
           Object.assign(aliases, { [alias]: r.textId, [`${alias}.anchor`]: r.anchor });
           break;
@@ -1100,6 +1273,7 @@ export class McpBridge {
         default:
           fail(`Forme « ${String(sh.type)} » inconnue : rectangle, circle, line, polygon, regular_polygon, slot, ellipse, spline, arc, point, text, offset ou boolean.`);
       }
+      if (frozenHere.length) notes.push(`${alias} : ${frozenHere.join(', ')} calculé une fois avec les paramètres actuels (forme non cotée) : ne suivra pas un changement de paramètre.`);
     });
     return s;
   }
@@ -1129,10 +1303,10 @@ export class McpBridge {
     return s;
   }
 
-  private sketchReport(partId: Id, featureId: Id, aliases: Record<string, string>) {
+  private sketchReport(partId: Id, featureId: Id, aliases: Record<string, string>, notes: string[] = []) {
     const part = findPart(this.state.doc, partId)!;
     const f = part.features.find((x) => x.id === featureId)!;
-    return { sketch: this.featureInfo(part, f), ids: aliases, part: { id: part.id, name: part.name } };
+    return { sketch: this.featureInfo(part, f), ids: aliases, part: { id: part.id, name: part.name }, ...(notes.length ? { notes } : {}) };
   }
 
   // -------------------------------------------------------------------------
@@ -1182,11 +1356,12 @@ export class McpBridge {
         const feature = makeSketchFeature(this.state.doc, part, this.support(part, args.support));
         if (str(args, 'name')) feature.name = str(args, 'name')!;
         const aliases: Record<string, string> = {};
-        let params = this.addShapes(feature.params, args.shapes, aliases);
+        const notes: string[] = [];
+        let params = this.addShapes(feature.params, args.shapes, aliases, notes);
         params = this.addConstraints(params, args.constraints, aliases);
         const sketch: SketchFeature = { ...feature, params };
         await this.apply(addFeature(this.state.doc, part.id, sketch), `Créer « ${sketch.name} »`, part.id);
-        return { result: this.sketchReport(part.id, sketch.id, aliases) };
+        return { result: this.sketchReport(part.id, sketch.id, aliases, notes) };
       }
 
       case 'update_sketch': {
@@ -1211,11 +1386,12 @@ export class McpBridge {
         }
         if (args.support !== undefined) params = { ...params, support: this.support(part, args.support) };
         const aliases: Record<string, string> = {};
-        params = this.addShapes(params, args.add_shapes, aliases);
+        const notes: string[] = [];
+        params = this.addShapes(params, args.add_shapes, aliases, notes);
         params = this.addConstraints(params, args.add_constraints, aliases);
         const updated = { ...(feature as SketchFeature), params, ...(str(args, 'name') ? { name: str(args, 'name')! } : {}) };
         await this.apply(replaceFeature(this.state.doc, updated), `Modifier « ${updated.name} »`, part.id);
-        return { result: this.sketchReport(part.id, feature.id, aliases) };
+        return { result: this.sketchReport(part.id, feature.id, aliases, notes) };
       }
 
       case 'add_feature': {

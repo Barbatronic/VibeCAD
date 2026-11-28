@@ -14,7 +14,7 @@ Ces manques ont été relevés en construisant la tour Eiffel (découpe laser) e
 - [x] **Supprimer et renommer une pièce** : `delete_part` (une ou plusieurs), `rename_part`.
 - [x] **Plusieurs opérations en un seul appel** : `batch` (une seule action annulable, références `$N.chemin`, tout est annulé si une opération échoue). Un premier essai s'est bloqué longtemps avant de s'annuler, non reproduit ensuite ; à surveiller.
 - [x] **Supprimer une étape et toute la suite** : `delete_feature` avec `with_following: true`.
-- [x] **Paramètres du projet** : `get_parameters`, `set_parameters` ; équations dans les cotes (rectangle, cercle, contraintes, `set_values`) et dans les champs d'étapes (`expressions`). Testé : plaque entièrement contrainte, longueur 60 → 100 et trous liés à l'épaisseur, volumes exacts. Restant : équations dans les formes exactes (slot, boolean…) et dans les positions automatiques.
+- [x] **Paramètres du projet** : `get_parameters`, `set_parameters` ; équations dans les cotes (rectangle, cercle, contraintes, `set_values`) et dans les champs d'étapes (`expressions`). Testé : plaque entièrement contrainte, longueur 60 → 100 et trous liés à l'épaisseur, volumes exacts. Équations dans les formes exactes et les positions : fait (oblong, rectangle arrondi, polygone régulier construits avec des contraintes, coordonnées des positions liables ; testé : 0 degré de liberté, formes qui suivent L, W, X, y compris quand X change de signe). Corrigé au passage dans `src/features/parameters.ts` : une distance horizontale ou verticale devenue négative était ignorée, elle inverse maintenant sa cote (test dans `tests/unit/parameters.test.ts`). Booléen et polygone arrondi libre : équations calculées une fois, signalé dans `notes`.
 
 ## Bugs
 

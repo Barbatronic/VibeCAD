@@ -87,5 +87,14 @@ Les paramètres du projet (`set_parameters`) se réutilisent par leur nom dans d
   `update_feature` (extrusion, poche : `distance` ; congé, chanfrein : `size` ; déplacement :
   `tx`, `ty`, `tz` ; répétition : `count`, `spacing`…).
 
-Changer un paramètre recalcule tout ce qui l'utilise ; `get_parameters` liste ces liens. Les formes
-exactes (oblong, booléen…) ne prennent pas encore d'équation.
+- **formes et positions** : `slot`, `regular_polygon` (rayon, entre plats, arrondi des coins), rectangle
+  à coins arrondis, et chaque coordonnée de `at`, `center`, `from`, `to`, par exemple
+  `{ type: "slot", from: ["x0", 0], to: ["x0+L", 0], width: "d" }`. Ces formes sont construites avec
+  des contraintes, comme dans l'interface (segments tangents aux arcs, côtés égaux, sommets sur un
+  cercle de construction), et restent entièrement contraintes.
+
+Changer un paramètre recalcule tout ce qui l'utilise ; `get_parameters` liste ces liens. Une
+distance horizontale ou verticale qui devient négative inverse sa cote (le point passe de l'autre
+côté de l'origine) au lieu d'être ignorée. Le booléen, le polygone arrondi libre, le segment, l'arc,
+la spline, le décalage et les formes sans cotes (`dimensions: false`) acceptent aussi des équations,
+mais les calculent une seule fois : la réponse le signale dans `notes`.
