@@ -925,21 +925,20 @@ export class McpBridge {
         const out = await this.call(tool, (resolve(op.args ?? {}) as Args) ?? {});
         results.push(out.result);
       } catch (err) {
-        // Retour à l'état d'avant le lot.
-        // Retour à l'état d'avant le lot (borné : on s'arrête si une annulation ne fait plus rien).
+        // Retour à l'état d'avant le lot en une seule annulation : les actions du lot sont d'abord
+        // regroupées en une étape (comme pour un lot réussi). Les annuler une à une relançait un
+        // recalcul complet par action, très long sur une grosse pièce.
         const known = new Set(h0.past);
+        const h = this.state.history;
+        const fresh = h.past.filter((e) => !known.has(e));
         let complete = true;
-        for (let k = 0; this.state.history.past.some((e) => !known.has(e)); k++) {
-          const before = this.state.history;
-          if (k >= 200 || this.state.mode.kind !== 'model') {
-            complete = false;
-            break;
-          }
-          this.controller.undo();
-          await this.settle();
-          if (this.state.history === before) {
-            complete = false;
-            break;
+        if (fresh.length) {
+          if (this.state.mode.kind !== 'model') complete = false;
+          else {
+            this.controller.store.patch({ history: { past: [...h.past.filter((e) => known.has(e)), { doc: fresh[0]!.doc, label: 'Lot annulé' }], future: [] } });
+            this.controller.undo();
+            await this.settle();
+            complete = !this.state.history.past.some((e) => !known.has(e));
           }
         }
         if (complete) this.controller.store.patch({ history: h0 });
