@@ -64,7 +64,7 @@ client MCP ──stdio──► mcp/vibecad-mcp.mjs ──POST /__vibecad_mcp─
 | `new_part` | nouvelle pièce ; renvoie son `partId` |
 | `rename_part` / `delete_part` | renommer une pièce ; supprimer une ou plusieurs pièces |
 | `copy_part` | copie indépendante, ou variante symétrique liée (plan XY, XZ ou YZ, elle suit les modifications de l'original) ; `count` + `move` : réseau linéaire ou circulaire de pièces |
-| `create_sketch` | esquisse sur un plan ou une face : rectangle (coins arrondis avec `radius`), cercle, segment, polygone (`corner_radius`), polygone régulier, oblong, ellipse, spline, arc, point, texte, contour décalé (`offset`), booléen (`boolean` : union, différence, intersection, imbricables) ; formes simples cotées automatiquement par rapport à l'origine, et contraintes |
+| `create_sketch` | esquisse sur un plan ou une face : rectangle (coins arrondis avec `radius`), cercle, segment, polygone (`corner_radius`), polygone régulier, oblong, ellipse, spline, arc, point, texte, contour décalé (`offset`), booléen (`boolean` : union, différence, intersection, imbricables, coins arrondis avec `corner_radius`) ; formes simples cotées automatiquement par rapport à l'origine, et contraintes |
 | `update_sketch` | changer des cotes (nombre ou équation), ajouter ou supprimer des éléments |
 | `add_feature` / `update_feature` | étapes volumiques (extrusion, poche, perçage, révolution, congé, chanfrein, répétition, symétrie, déplacement…) ; `expressions` lie des champs à des paramètres |
 | `delete_feature` | supprimer une étape et celles qui en dépendent ; `with_following: true` supprime aussi toute la suite (déplacements compris) |
