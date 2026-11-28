@@ -1637,19 +1637,10 @@ export class McpBridge {
       case 'screenshot': {
         await this.settle();
         const view = str(args, 'view') as StandardView | undefined;
-        if (view) {
-          // Vue posée sans animation : l'animation de la caméra n'avance qu'aux images affichées,
-          // et un onglet en arrière-plan n'en affiche plus. La vue standard est déjà cadrée sur
-          // les pièces (fitAll après coup repartirait de l'ancienne direction).
-          // TODO : exposer `animate` dans Viewport.setStandardView / controller.setView.
-          type Rig = { setStandardView(v: StandardView, bounds: unknown, animate: boolean): void };
-          const vp = (this.controller as unknown as { viewport: { rig?: Rig; contentBounds?: () => unknown } | null }).viewport;
-          if (vp?.rig && vp.contentBounds) vp.rig.setStandardView(view, vp.contentBounds(), false);
-          else {
-            this.controller.setView(view);
-            await sleep(900);
-          }
-        }
+        // Vue posée sans animation : l'animation de la caméra n'avance qu'aux images affichées,
+        // et un onglet en arrière-plan n'en affiche plus. La vue standard est déjà cadrée sur
+        // les pièces (fitAll après coup repartirait de l'ancienne direction).
+        if (view) this.controller.setView(view, false);
         const url = this.controller.viewportSnapshot() ?? fail("La vue 3D n'est pas affichée.");
         return { result: { view: view ?? 'actuelle' }, image: url!.replace(/^data:image\/png;base64,/, '') };
       }

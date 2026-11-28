@@ -3313,8 +3313,12 @@ export class AppController {
   // =========================================================================
   // Vue
 
-  setView(view: StandardView): void {
-    this.viewport?.setStandardView(view);
+  /**
+   * Vue standard, cadrée sur les pièces. `animate: false` la pose d'un coup : l'animation de la
+   * caméra n'avance qu'aux images affichées, qu'un onglet en arrière-plan ne produit plus.
+   */
+  setView(view: StandardView, animate = true): void {
+    this.viewport?.setStandardView(view, animate);
   }
 
   fitAll(): void {

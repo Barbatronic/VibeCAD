@@ -1560,8 +1560,9 @@ export class Viewport {
 
   // Commandes de vue
 
-  setStandardView(view: StandardView): void {
-    this.rig.setStandardView(view, this.contentBounds());
+  /** `animate: false` pose la vue d'un coup (utile quand l'onglet n'affiche pas d'images). */
+  setStandardView(view: StandardView, animate = true): void {
+    this.rig.setStandardView(view, this.contentBounds(), animate);
   }
 
   fitAll(): void {
