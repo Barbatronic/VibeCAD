@@ -51,8 +51,8 @@ const shapesSchema = {
     'rectangle avec radius (coins arrondis ; cotes alias.width, .height, .radius) ; polygon avec corner_radius (un rayon, ou un par sommet, 0 = vif ; non coté) ; ' +
     'regular_polygon { center, sides, radius (sommets) | across_flats (entre plats), angle° du 1er sommet (défaut 90), corner_radius? } → alias.center, alias.circle (construction), cotes alias.diameter (cercle des sommets, ou des centres des arrondis) et alias.corner_radius ; ' +
     'slot { from, to (centres des bouts), width } (oblong) → alias.from, alias.to (centres), cote alias.width. ' +
-    'boolean { op:"union"|"difference"|"intersection", shapes:[rectangle|circle|polygon|regular_polygon|slot|boolean…] } : un seul contour propre ' +
-    '(difference = 1re forme moins les suivantes ; une forme entièrement dedans devient un trou). ' +
+    'boolean { op:"union"|"difference"|"intersection", shapes:[rectangle|circle|polygon|regular_polygon|slot|boolean…], corner_radius? } : un seul contour propre ' +
+    '(difference = 1re forme moins les suivantes ; une forme entièrement dedans devient un trou) ; corner_radius arrondit tous les coins vifs du résultat, saillants et rentrants, entre segments et arcs (un coin trop serré reste vif, signalé dans notes). ' +
     'Courbes lisses : ellipse { center, rx, ry, angle°? } ; spline { points:[[x,y],…], closed (défaut true) } passant par les points (lissage sans centaines de points). ' +
     'offset { of: alias d’une courbe d’un contour fermé déjà dessiné, distance (+ vers l’extérieur, − vers l’intérieur) } : contour décalé lié à l’original (segments, arcs, cercles). ' +
     'Les contours d’une esquisse ne doivent pas se chevaucher : combiner des formes qui se touchent avec boolean. ' +

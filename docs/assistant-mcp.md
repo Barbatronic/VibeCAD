@@ -48,6 +48,9 @@ client MCP ──stdio──► mcp/vibecad-mcp.mjs ──POST /__vibecad_mcp─
 - `src/sketch/boolean2d.ts` : formes 2D exactes (segments et arcs, pas de polygone approché) et
   booléens union / différence / intersection. Un morceau de contour est gardé si la matière du
   résultat n'est que d'un côté de lui ; les bords communs à deux formes sont ainsi traités.
+  `filletCorners` arrondit les coins vifs d'un résultat (champ `corner_radius` du booléen) : le
+  centre de chaque arrondi est à l'intersection des deux courbes décalées du rayon, du côté où le
+  contour tourne ; un coin où l'arrondi ne tient pas reste vif.
   Testé dans `tests/unit/sketch-boolean2d.test.ts`.
 
 ## Outils

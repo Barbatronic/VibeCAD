@@ -342,3 +342,193 @@ export function primEnds(p: Prim): [Vec2, Vec2] | null {
   if (isFull(p)) return null;
   return [arcPoint(p, p.a0), arcPoint(p, p.a0 + p.sweep)];
 }
+
+// ---------------------------------------------------------------------------
+// Coins arrondis d'un contour quelconque (résultat de booléen)
+
+/**
+ * Courbe orientée dans le sens de parcours (matière à gauche). `u` va de 0 à `len` : position le
+ * long d'un segment (0 → 1), ou angle parcouru sur un arc.
+ */
+interface Run {
+  p: Prim;
+  /** Arc parcouru dans le sens horaire (arc d'un résultat de booléen marqué `rev`). */
+  cw: boolean;
+  len: number;
+  /** Début et fin gardés après les arrondis, en `u`. */
+  from: number;
+  to: number;
+}
+
+const runOf = (p: Prim): Run => {
+  if (p.kind === 'line') return { p: p.rev ? { kind: 'line', a: p.b, b: p.a } : { kind: 'line', a: p.a, b: p.b }, cw: false, len: 1, from: 0, to: 1 };
+  return { p, cw: !!p.rev, len: p.sweep, from: 0, to: p.sweep };
+};
+
+function runPoint(r: Run, u: number): Vec2 {
+  const p = r.p;
+  if (p.kind === 'line') return { x: p.a.x + (p.b.x - p.a.x) * u, y: p.a.y + (p.b.y - p.a.y) * u };
+  return arcPoint(p, r.cw ? p.a0 + p.sweep - u : p.a0 + u);
+}
+
+/** Direction unitaire du parcours en `u`. */
+function runTangent(r: Run, u: number): Vec2 {
+  const p = r.p;
+  if (p.kind === 'line') {
+    const l = Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y);
+    return { x: (p.b.x - p.a.x) / l, y: (p.b.y - p.a.y) / l };
+  }
+  const t = r.cw ? p.a0 + p.sweep - u : p.a0 + u;
+  return r.cw ? { x: Math.sin(t), y: -Math.cos(t) } : { x: -Math.sin(t), y: Math.cos(t) };
+}
+
+/** Position `u` du point de la courbe le plus proche de `q` (pied de la perpendiculaire). */
+function runParam(r: Run, q: Vec2): number {
+  const p = r.p;
+  if (p.kind === 'line') {
+    const dx = p.b.x - p.a.x;
+    const dy = p.b.y - p.a.y;
+    return ((q.x - p.a.x) * dx + (q.y - p.a.y) * dy) / (dx * dx + dy * dy);
+  }
+  const d = norm(Math.atan2(q.y - p.c.y, q.x - p.c.x) - p.a0);
+  // Au-delà de l'arc : du côté le plus proche (valeur négative avant le début).
+  const along = d > p.sweep + (TAU - p.sweep) / 2 ? d - TAU : d;
+  return r.cw ? p.sweep - along : along;
+}
+
+/** Courbe portée décalée de `dist` vers la gauche du parcours : droite (point, direction) ou cercle. */
+type Carrier = { line: true; o: Vec2; d: Vec2 } | { line: false; c: Vec2; r: number };
+function offsetCarrier(r: Run, dist: number): Carrier {
+  const p = r.p;
+  if (p.kind === 'line') {
+    const d = runTangent(r, 0);
+    return { line: true, o: { x: p.a.x - d.y * dist, y: p.a.y + d.x * dist }, d };
+  }
+  // À gauche d'un arc parcouru dans le sens trigonométrique : vers son centre.
+  return { line: false, c: p.c, r: p.r + (r.cw ? dist : -dist) };
+}
+
+function carrierMeet(a: Carrier, b: Carrier): Vec2[] {
+  if (a.line && b.line) {
+    const den = a.d.x * b.d.y - a.d.y * b.d.x;
+    if (Math.abs(den) < 1e-12) return [];
+    const t = ((b.o.x - a.o.x) * b.d.y - (b.o.y - a.o.y) * b.d.x) / den;
+    return [{ x: a.o.x + a.d.x * t, y: a.o.y + a.d.y * t }];
+  }
+  if (!a.line && !b.line) {
+    const dx = b.c.x - a.c.x;
+    const dy = b.c.y - a.c.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1e-12 || a.r <= 0 || b.r <= 0) return [];
+    const along = (d * d + a.r * a.r - b.r * b.r) / (2 * d);
+    const h2 = a.r * a.r - along * along;
+    if (h2 < -1e-9) return [];
+    const h = Math.sqrt(Math.max(0, h2));
+    const m = { x: a.c.x + (dx * along) / d, y: a.c.y + (dy * along) / d };
+    return [
+      { x: m.x - (dy * h) / d, y: m.y + (dx * h) / d },
+      { x: m.x + (dy * h) / d, y: m.y - (dx * h) / d },
+    ];
+  }
+  const l = (a.line ? a : b) as Extract<Carrier, { line: true }>;
+  const c = (a.line ? b : a) as Extract<Carrier, { line: false }>;
+  if (c.r <= 0) return [];
+  const t0 = (c.c.x - l.o.x) * l.d.x + (c.c.y - l.o.y) * l.d.y;
+  const foot = { x: l.o.x + l.d.x * t0, y: l.o.y + l.d.y * t0 };
+  const h2 = c.r * c.r - ((c.c.x - foot.x) ** 2 + (c.c.y - foot.y) ** 2);
+  if (h2 < -1e-9) return [];
+  const h = Math.sqrt(Math.max(0, h2));
+  return [
+    { x: foot.x - l.d.x * h, y: foot.y - l.d.y * h },
+    { x: foot.x + l.d.x * h, y: foot.y + l.d.y * h },
+  ];
+}
+
+/** Morceau gardé d'une courbe orientée, rendu comme `Prim` (arcs toujours stockés dans le sens trigonométrique). */
+function runPrim(r: Run): Prim {
+  const p = r.p;
+  if (p.kind === 'line') return { kind: 'line', a: runPoint(r, r.from), b: runPoint(r, r.to) };
+  const sweep = r.to - r.from;
+  const a0 = r.cw ? p.a0 + p.sweep - r.to : p.a0 + r.from;
+  return { kind: 'arc', c: p.c, r: p.r, a0: norm(a0), sweep, ...(r.cw ? { rev: true } : {}) };
+}
+
+/** Tolérance de position exprimée en `u` sur une courbe. */
+const runTol = (r: Run) => (r.p.kind === 'line' ? BOOL_TOL / Math.hypot(r.p.b.x - r.p.a.x, r.p.b.y - r.p.a.y) : BOOL_TOL / r.p.r);
+
+/**
+ * Arrondit les coins vifs des contours d'un résultat de booléen (saillants et rentrants, entre
+ * segments et arcs) par des arcs de rayon `radius` tangents aux deux courbes. Un coin où l'arrondi
+ * ne tient pas (courbe trop courte, coin voisin déjà arrondi trop près) reste vif : compté dans `skipped`.
+ */
+export function filletCorners(prims: readonly Prim[], radius: number): { prims: Prim[]; filleted: number; skipped: number } {
+  const out: Prim[] = [];
+  const near = (u: Vec2, v: Vec2) => Math.hypot(u.x - v.x, u.y - v.y) < 1e3 * BOOL_TOL;
+  const free: Run[] = [];
+  for (const p of prims) {
+    if (p.kind === 'arc' && isFull(p)) out.push(p);
+    else free.push(runOf(p));
+  }
+  // Contours : chaque courbe suivie de celle qui part de son extrémité.
+  const loops: Run[][] = [];
+  const used = new Set<Run>();
+  for (const first of free) {
+    if (used.has(first)) continue;
+    const loop = [first];
+    used.add(first);
+    for (;;) {
+      const last = loop[loop.length - 1]!;
+      const end = runPoint(last, last.len);
+      const next = free.find((r) => !used.has(r) && near(runPoint(r, 0), end));
+      if (!next) break;
+      loop.push(next);
+      used.add(next);
+    }
+    loops.push(loop);
+  }
+  let filleted = 0;
+  let skipped = 0;
+  for (const loop of loops) {
+    const last = loop[loop.length - 1]!;
+    const closed = near(runPoint(last, last.len), runPoint(loop[0]!, 0));
+    const arcs = new Map<Run, Prim>();
+    const corners = closed ? loop.length : loop.length - 1;
+    for (let i = 0; i < corners; i++) {
+      const P = loop[i]!;
+      const Q = loop[(i + 1) % loop.length]!;
+      if (P === Q) continue;
+      const tp = runTangent(P, P.len);
+      const tq = runTangent(Q, 0);
+      const cross = tp.x * tq.y - tp.y * tq.x;
+      if (Math.abs(cross) < 1e-9) continue; // raccord déjà lisse (ou demi-tour)
+      // Le centre est du côté où le contour tourne : à gauche pour un coin saillant, à droite sinon.
+      const side = cross > 0 ? 1 : -1;
+      const corner = runPoint(P, P.len);
+      const dist = (m: Vec2) => Math.hypot(m.x - corner.x, m.y - corner.y);
+      const c = carrierMeet(offsetCarrier(P, side * radius), offsetCarrier(Q, side * radius)).sort((m, n) => dist(m) - dist(n))[0];
+      const uP = c ? runParam(P, c) : NaN;
+      const uQ = c ? runParam(Q, c) : NaN;
+      // Les points de tangence doivent rester sur les deux courbes, dans leur partie encore libre.
+      if (!c || !(uP > P.from + runTol(P) && uP <= P.len + runTol(P) && uQ >= -runTol(Q) && uQ < Q.to - runTol(Q))) {
+        skipped++;
+        continue;
+      }
+      P.to = Math.min(uP, P.len);
+      Q.from = Math.max(uQ, 0);
+      const t1 = runPoint(P, P.to);
+      const t2 = runPoint(Q, Q.from);
+      const a1 = Math.atan2(t1.y - c.y, t1.x - c.x);
+      const a2 = Math.atan2(t2.y - c.y, t2.x - c.x);
+      const r = Math.hypot(t1.x - c.x, t1.y - c.y);
+      // Saillant : l'arrondi tourne dans le sens trigonométrique (matière à gauche) ; rentrant : horaire.
+      arcs.set(P, side > 0 ? arcPrim(c, r, a1, a2) : { ...arcPrim(c, r, a2, a1), rev: true });
+      filleted++;
+    }
+    for (const run of loop) {
+      if (run.to - run.from > 1e-12) out.push(runPrim(run));
+      const arc = arcs.get(run);
+      if (arc) out.push(arc);
+    }
+  }
+  return { prims: out, filleted, skipped };
+}

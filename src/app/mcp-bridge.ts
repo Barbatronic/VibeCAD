@@ -16,7 +16,7 @@ import { nextRedoLabel, nextUndoLabel } from '../commands/history';
 import { nextLocalId } from '../domain/ids';
 import { evaluateExpression, expressionNames, PARAMETER_NAME } from '../domain/units';
 import { applyFieldValue, applyParameters, parameterUses, renameParameterUses, resolveParameters } from '../features/parameters';
-import { arcPoint, booleanOperand, circlePrim, primEnds, rectanglePrims, regularPolygonPoints, roundedPolygon, simpleOperand, slotPrims, type BoolOp, type Operand, type Prim } from '../sketch/boolean2d';
+import { arcPoint, booleanOperand, circlePrim, filletCorners, primEnds, rectanglePrims, regularPolygonPoints, roundedPolygon, simpleOperand, slotPrims, type BoolOp, type Operand, type Prim } from '../sketch/boolean2d';
 import { addOffsetLoop, loopOfCurve } from '../sketch/offset';
 import type { StandardView } from '../viewport/camera-rig';
 import { edgeRefFromPick } from './edges';
@@ -121,6 +121,8 @@ function derived(value: number, parts: Dim[], build: (...terms: string[]) => str
 interface ExactCtx {
   scope: ReadonlyMap<string, number>;
   frozen: string[];
+  /** Coins d'un booléen restés vifs (rayon trop grand). */
+  skipped: string[];
 }
 const xNum = (ctx: ExactCtx, v: unknown, what: string): number => {
   const d = dimArg(v, what, ctx.scope);
@@ -180,7 +182,14 @@ function operandOf(sh: Args, where: string, ctx: ExactCtx): Operand {
       const op = sh.op;
       if (op !== 'union' && op !== 'difference' && op !== 'intersection') fail(`${where}.op : "union", "difference" ou "intersection".`);
       if (!Array.isArray(sh.shapes) || sh.shapes.length < 1) fail(`${where}.shapes : formes à combiner attendues.`);
-      return booleanOperand(op as BoolOp, (sh.shapes as Args[]).map((x, k) => operandOf(x, `${where}.shapes[${k}]`, ctx)));
+      const result = booleanOperand(op as BoolOp, (sh.shapes as Args[]).map((x, k) => operandOf(x, `${where}.shapes[${k}]`, ctx)));
+      const r = sh.corner_radius === undefined ? 0 : xNum(ctx, sh.corner_radius, `${where}.corner_radius`);
+      if (r < 0) fail(`${where}.corner_radius : rayon positif attendu.`);
+      if (r === 0 || !result.prims.length) return result;
+      // Coins vifs du résultat arrondis ; la matière se relit sur le nouveau contour (pair-impair).
+      const f = filletCorners(result.prims, r);
+      if (f.skipped) ctx.skipped.push(`${where} : ${f.skipped} coin(s) sur ${f.filleted + f.skipped} trop serré(s) pour un rayon de ${r} mm, laissé(s) vif(s).`);
+      return { prims: f.prims, inside: simpleOperand(f.prims).inside };
     }
     default:
       return fail(`${where} : forme « ${String(sh.type)} » impossible dans un booléen (rectangle, circle, polygon, regular_polygon, slot ou boolean).`);
@@ -1039,10 +1048,11 @@ export class McpBridge {
       };
       /** Forme exacte posée telle quelle, sans contrainte : ses équations sont figées. */
       const loose = () => {
-        const ctx: ExactCtx = { scope, frozen: frozenHere };
+        const ctx: ExactCtx = { scope, frozen: frozenHere, skipped: [] };
         const r = operandOf(sh, alias, ctx);
         if (!r.prims.length) fail(`${alias} : le résultat du booléen est vide.`);
         exact(r.prims);
+        notes.push(...ctx.skipped);
       };
 
       switch (sh.type) {

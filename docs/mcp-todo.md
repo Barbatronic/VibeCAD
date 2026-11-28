@@ -8,7 +8,7 @@ Ces manques ont été relevés en construisant la tour Eiffel (découpe laser) e
 
 ## Outils manquants (du plus rentable au moins rentable)
 
-- [x] **Formes 2D dans une esquisse.** (fait : `rectangle` avec `radius`, `polygon` avec `corner_radius`, `regular_polygon`, `slot`, `ellipse`, `spline`, `offset`, `boolean` union/différence/intersection exacts — `src/sketch/boolean2d.ts`, testé) Restant : arrondir les coins d'un résultat de booléen ; décaler un contour qui contient une spline ou une ellipse.
+- [x] **Formes 2D dans une esquisse.** (fait : `rectangle` avec `radius`, `polygon` avec `corner_radius`, `regular_polygon`, `slot`, `ellipse`, `spline`, `offset`, `boolean` union/différence/intersection exacts — `src/sketch/boolean2d.ts`, testé) Coins arrondis d'un résultat de booléen : fait (`corner_radius` du booléen, `filletCorners`, testé : L, deux disques, encoche ronde, trou, rayon trop grand). Restant : décaler un contour qui contient une spline ou une ellipse.
 - [x] **Répétition et symétrie de pièces** : `copy_part` (copie indépendante, variante symétrique liée XY/XZ/YZ, réseau linéaire ou circulaire avec `count` + `move`). Testé : le miroir de la roue avant droite coïncide avec la roue avant gauche. Pour répéter des étapes dans une pièce, `add_feature` pattern / mirror existait déjà.
 - [x] **`new_part` qui renvoie l'id de la pièce créée.** Il le renvoyait déjà (`partId`) ; c'est maintenant écrit dans sa description.
 - [x] **Supprimer et renommer une pièce** : `delete_part` (une ou plusieurs), `rename_part`.
