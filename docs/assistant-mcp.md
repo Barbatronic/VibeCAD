@@ -52,6 +52,10 @@ client MCP ──stdio──► mcp/vibecad-mcp.mjs ──POST /__vibecad_mcp─
   centre de chaque arrondi est à l'intersection des deux courbes décalées du rayon, du côté où le
   contour tourne ; un coin où l'arrondi ne tient pas reste vif.
   Testé dans `tests/unit/sketch-boolean2d.test.ts`.
+- `src/sketch/offset-smooth.ts` : décalage d'une ellipse ou d'une spline fermée seule dans son
+  contour. Le contour décalé exact n'est ni une ellipse ni une spline : il est approché par une
+  spline fermée qui passe par des points de ce contour, ajoutés jusqu'à un écart de 0,02 mm. Elle
+  n'est pas liée à l'original. Testé dans `tests/unit/sketch-offset-smooth.test.ts`.
 
 ## Outils
 

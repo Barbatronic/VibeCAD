@@ -54,7 +54,7 @@ const shapesSchema = {
     'boolean { op:"union"|"difference"|"intersection", shapes:[rectangle|circle|polygon|regular_polygon|slot|boolean…], corner_radius? } : un seul contour propre ' +
     '(difference = 1re forme moins les suivantes ; une forme entièrement dedans devient un trou) ; corner_radius arrondit tous les coins vifs du résultat, saillants et rentrants, entre segments et arcs (un coin trop serré reste vif, signalé dans notes). ' +
     'Courbes lisses : ellipse { center, rx, ry, angle°? } ; spline { points:[[x,y],…], closed (défaut true) } passant par les points (lissage sans centaines de points). ' +
-    'offset { of: alias d’une courbe d’un contour fermé déjà dessiné, distance (+ vers l’extérieur, − vers l’intérieur) } : contour décalé lié à l’original (segments, arcs, cercles). ' +
+    'offset { of: alias d’une courbe d’un contour fermé déjà dessiné, distance (+ vers l’extérieur, − vers l’intérieur) } : contour décalé lié à l’original (segments, arcs, cercles) ; une ellipse ou une spline fermée seule dans son contour se décale aussi, approchée par une spline à 0,02 mm près, non liée à l’original (signalé dans notes). ' +
     'Les contours d’une esquisse ne doivent pas se chevaucher : combiner des formes qui se touchent avec boolean. ' +
     'Options : dimensions (défaut true : cotes de taille et de position par rapport à l’origine ; pour polygon, horizontales/verticales), construction:true (ignorée pour le volume). ' +
     'Paramétrique : tailles (width, height, diameter, radius, across_flats, corner_radius d’un polygone régulier) et positions (at, center, from, to : chaque coordonnée) acceptent une équation de paramètres ("longueur", ["L/2", 0]). ' +

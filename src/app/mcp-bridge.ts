@@ -18,6 +18,7 @@ import { evaluateExpression, expressionNames, PARAMETER_NAME } from '../domain/u
 import { applyFieldValue, applyParameters, parameterUses, renameParameterUses, resolveParameters } from '../features/parameters';
 import { arcPoint, booleanOperand, circlePrim, filletCorners, primEnds, rectanglePrims, regularPolygonPoints, roundedPolygon, simpleOperand, slotPrims, type BoolOp, type Operand, type Prim } from '../sketch/boolean2d';
 import { addOffsetLoop, loopOfCurve } from '../sketch/offset';
+import { offsetSmoothCurve, smoothLoopOfCurve } from '../sketch/offset-smooth';
 import type { StandardView } from '../viewport/camera-rig';
 import { edgeRefFromPick } from './edges';
 import { newLaserMaterial, newPlate, printableParts } from './fabrication';
@@ -1224,10 +1225,22 @@ export class McpBridge {
         }
         case 'offset': {
           const ref = typeof sh.of === 'string' ? sh.of : fail('offset.of : alias ou identifiant d’une courbe du contour à décaler.');
-          const found = loopOfCurve(s, aliases[ref] ?? ref);
-          if ('error' in found) return fail(`offset : ${found.error}`);
           const D = dim(sh.distance, 'distance');
           if (D.expression) frozenHere.push(`${alias}.distance`);
+          // Ellipse ou spline fermée seule dans son contour : contour décalé approché par une spline.
+          const smooth = smoothLoopOfCurve(s, aliases[ref] ?? ref);
+          if (smooth) {
+            const o = offsetSmoothCurve(smooth, D.value);
+            if ('error' in o) return fail(`offset : ${o.error}`);
+            const r = addSpline(s, o.points, true);
+            s = r.sketch;
+            aliases[alias] = r.splineId;
+            markConstruction([r.splineId]);
+            notes.push(`${alias} : ${smooth.kind === 'ellipse' ? 'ellipse' : 'spline'} décalée approchée par une spline de ${o.points.length} points (écart ≤ ${Math.max(o.deviation, 0.001).toFixed(3)} mm), non liée à l'original : la refaire si l'original change.`);
+            break;
+          }
+          const found = loopOfCurve(s, aliases[ref] ?? ref);
+          if ('error' in found) return fail(`offset : ${found.error}${/ellipse ou une spline/.test(found.error) ? ' (une ellipse ou une spline fermée seule dans son contour, elle, se décale)' : ''}`);
           const r = addOffsetLoop(s, found.loop, D.value, sh.construction === true);
           if ('error' in r) return fail(`offset : ${r.error}`);
           s = r.sketch;
