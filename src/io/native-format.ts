@@ -807,6 +807,12 @@ function readAssembly(v: Validator, x: unknown, path: string, partIds: ReadonlyS
     joints.push(joint);
   });
   const assembly: Assembly = { instances, joints };
+  // Pièce fixe choisie (absente : la première insérée ; null : aucune).
+  if (o.fixed === null) assembly.fixed = null;
+  else if (o.fixed !== undefined) {
+    if (typeof o.fixed === 'string' && instances.some((i) => i.id === o.fixed)) assembly.fixed = o.fixed;
+    else v.warnings.push('Assemblage : la pièce fixe désignée n’existe plus ; la première insérée l’est à sa place.');
+  }
   if (o.fasteners !== undefined) {
     const fasteners: AssemblyFastener[] = [];
     arr(v, o, 'fasteners', path).forEach((raw, i) => {

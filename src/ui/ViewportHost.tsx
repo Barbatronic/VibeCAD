@@ -222,7 +222,9 @@ function buildAssemblyInput(s: AppState): ViewportInput {
   // Outil Main : seules les pièces tenues par une liaison mobile peuvent être attrapées.
   const dragTargets = s.assemblyHand && s.mode.kind === 'model' && !exploded
     ? (() => {
-        const movable = new Set(assembly.joints.filter((j) => !placement.issues.has(j.id) && (jointFreedoms(j.kind).angle || jointFreedoms(j.kind).offset)).map((j) => j.moving.instanceId));
+        // Pièce placée par une liaison qui bouge (dans un sens ou dans l'autre).
+        const mobile = new Set(assembly.joints.filter((j) => !placement.issues.has(j.id) && (jointFreedoms(j.kind).angle || jointFreedoms(j.kind).offset)).map((j) => j.id));
+        const movable = new Set([...placement.placedBy].filter(([, by]) => mobile.has(by.jointId)).map(([id]) => id));
         // Un bloc s'attrape par n'importe laquelle de ses pièces.
         return leaves.filter((l) => movable.has(l.instanceId)).map((l) => l.key);
       })()
@@ -248,7 +250,7 @@ function buildAssemblyInput(s: AppState): ViewportInput {
   if (lockedFace) selection.push({ partId: lockedFace.partId, kind: 'face', index: lockedFace.index });
   // Manipulateur : sur la pièce insérée choisie, si aucune liaison ne la tient (sinon c'est la liaison qui la place).
   let gizmo: ViewportInput['gizmo'] = null;
-  if (s.mode.kind === 'model' && sel?.kind === 'instance' && !exploded && !assembly.joints.some((j) => j.moving.instanceId === sel.id)) {
+  if (s.mode.kind === 'model' && sel?.kind === 'instance' && !exploded && !placement.placedBy.has(sel.id)) {
     const pts = leaves
       .filter((l) => l.instanceId === sel.id)
       .flatMap((leaf) => {

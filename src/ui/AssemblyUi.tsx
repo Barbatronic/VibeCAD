@@ -6,7 +6,7 @@ import type { Workspace } from '../app/state';
 import { allows } from '../app/levels';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clampToLimits, JOINT_ISSUE_MESSAGES, jointFreedoms } from '../app/assembly';
-import { JOINT_EXPLANATIONS, JOINT_LABELS } from '../domain/document';
+import { fixedInstanceId, JOINT_EXPLANATIONS, JOINT_LABELS } from '../domain/document';
 import type { AssemblyJoint, JointKind } from '../domain/model';
 import { formatLength, formatNumber, readNumber } from '../domain/units';
 import { useAppState, useController } from './context';
@@ -583,6 +583,10 @@ function JointPanel({ joint }: { joint: AssemblyJoint }) {
       </div>
       <div class="panel-content">
       {issue ? <Callout kind="error">{JOINT_ISSUE_MESSAGES[issue]}</Callout> : null}
+      <label class="checkbox-row">
+        <input type="checkbox" checked={joint.flip} onChange={() => c.setJoint(joint.id, { flip: !joint.flip }, 'Retourner la pièce')} />
+        <span>Retourner la pièce mobile (inverser le sens de son axe)</span>
+      </label>
       {(free.angle && joint.kind !== 'spherical') || free.offset ? (
         <div class="joint-animate">
           <Button small icon={animating ? 'close' : 'play'} variant={animating ? 'default' : 'primary'} onClick={() => c.toggleJointAnimation(joint.id)}>
@@ -678,10 +682,6 @@ function JointPanel({ joint }: { joint: AssemblyJoint }) {
         onCommit={() => c.commitLive('Faire glisser la pièce')}
         onExact={(offset) => c.setJoint(joint.id, { offset }, 'Faire glisser la pièce')}
       />
-      <label class="checkbox-row">
-        <input type="checkbox" checked={joint.flip} onChange={() => c.setJoint(joint.id, { flip: !joint.flip }, 'Retourner la pièce')} />
-        <span>Retourner la pièce mobile (inverser le sens de son axe)</span>
-      </label>
       <details class="advanced">
         <summary>Limites du mouvement</summary>
         {free.angle ? (
@@ -733,13 +733,14 @@ function InstancePanel({ id }: { id: string }) {
     const a = s.doc.assembly;
     const inst = a?.instances.find((i) => i.id === id);
     if (!inst) return null;
-    const held = a!.joints.some((j) => j.moving.instanceId === id);
+    const fixedId = fixedInstanceId(a);
+    const held = !!c.assemblyPlacement()?.placedBy.has(id);
     // Bloc : ses liaisons internes qui bougent (réglables ici s'il est souple).
     const inner = inst.subassemblyId ? (subassemblyContent(s.doc, inst.subassemblyId)?.joints ?? []).filter((j) => j.kind !== 'fixed' && j.kind !== 'spherical') : [];
-    return { inst, fixed: a!.instances[0]!.id === id, held, inner };
+    return { inst, fixed: fixedId === id, noFixed: fixedId === null, held, inner };
   });
   if (!data) return null;
-  const { inst, fixed, held, inner } = data;
+  const { inst, fixed, noFixed, held, inner } = data;
   const axis = (k: 'x' | 'y' | 'z') => (
     <label class="mini-field" key={k}>
     <span>{k.toUpperCase()}</span>
@@ -784,13 +785,18 @@ function InstancePanel({ id }: { id: string }) {
           Modifier dans l’assemblage
         </Button>
       ) : null}
-      {fixed ? (
-        <p class="field-help">Pièce fixe</p>
-      ) : held ? (
-        <p class="field-help">Placée par une liaison</p>
-      ) : (
-        <p class="field-help">Pièce libre</p>
-      )}
+      <div class="fixed-row">
+        <p class="field-help">{fixed ? 'Pièce fixe' : held ? 'Placée par une liaison' : noFixed ? 'Pièce libre (aucune pièce fixe)' : 'Pièce libre'}</p>
+        {fixed ? (
+          <Button small icon="close" onClick={() => c.setFixedInstance(null)}>
+            Ne plus fixer
+          </Button>
+        ) : (
+          <Button small icon="target" onClick={() => c.setFixedInstance(id)}>
+            Rendre fixe
+          </Button>
+        )}
+      </div>
       {!held ? (
         <>
           <div class="field">

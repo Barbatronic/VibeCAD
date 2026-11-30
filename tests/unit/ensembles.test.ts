@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addInstance, addPart, createDocument, renamePart } from '../../src/domain/document';
+import { addInstance, addPart, createDocument, fixedInstanceId, removeInstance, renamePart, setFixedInstance } from '../../src/domain/document';
 import {
   addIndependentCopy,
   addLinkedCopy,
@@ -209,5 +209,23 @@ describe('ensembles imbriqués', () => {
     const reread = parseNativeFile(serializeDocument(nested));
     expect(reread.ok).toBe(true);
     expect(reread.ok && ensemblePath(reread.doc, e2)).toEqual([e1, e2]);
+  });
+});
+
+describe('pièce fixe', () => {
+  it('se choisit, se retire, revient à la première si elle disparaît, et se relit', () => {
+    const { doc } = sample();
+    const [first, second] = doc.assembly!.instances.map((i) => i.id);
+    expect(fixedInstanceId(doc.assembly)).toBe(first);
+    const chosen = setFixedInstance(doc, second!);
+    expect(fixedInstanceId(chosen.assembly)).toBe(second);
+    expect(fixedInstanceId(setFixedInstance(doc, null).assembly)).toBeNull();
+    expect(setFixedInstance(doc, 'nope')).toBe(doc);
+    expect(fixedInstanceId(removeInstance(chosen, second!).assembly)).toBe(first);
+    for (const d of [chosen, setFixedInstance(doc, null)]) {
+      const reread = parseNativeFile(serializeDocument(d));
+      expect(reread.ok && reread.warnings).toEqual([]);
+      expect(reread.ok && fixedInstanceId(reread.doc.assembly)).toBe(fixedInstanceId(d.assembly));
+    }
   });
 });

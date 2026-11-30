@@ -8,6 +8,7 @@ import { definitionOf, featureSummary } from '../features/registry';
 import { activeCount } from '../app/rollback';
 import { partLocked } from '../app/availability';
 import { closedDocument, subassemblyContains } from '../domain/subassemblies';
+import { fixedInstanceId } from '../domain/document';
 import { ensembleParent, ensembleParts, ensemblePath } from '../domain/ensembles';
 import { useAppState, useController } from './context';
 import { AssemblySection } from './AssemblyUi';
@@ -210,7 +211,7 @@ function PartsSection() {
   type Tag = { text: string; where: string; fixed: boolean; joints: number; free: boolean };
   const tagOf = ({ inst, level }: Copy, showLevel = false): Tag => {
     const a = levelContent(level);
-    const fixed = a.instances[0]?.id === inst.id;
+    const fixed = fixedInstanceId(a) === inst.id;
     const joints = a.joints.filter((j) => j.moving.instanceId === inst.id || j.base.instanceId === inst.id).length;
     // Copie posée ailleurs que sous sa ligne : on dit où.
     const where = showLevel ? (level ? levelName(level) : 'principal') : '';
