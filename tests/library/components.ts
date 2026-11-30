@@ -56,6 +56,7 @@ export const COLLECTIONS: CollectionSpec[] = [
   { id: 'servos', name: 'Servomoteurs', description: 'Servomoteurs de modélisme : format standard (MG996R) et micro (SG90, MG90S), boîtier en trois parties, pattes de fixation, cannelure dentée et sortie du câble. Axe de sortie à l’origine.' },
   { id: 'makerbeam', name: 'MakerBeam', description: 'Accessoires pour profilés MakerBeam 10 × 10 (le profilé lui-même : étape « Profilé », système MakerBeam).' },
   { id: 'leds', name: 'LED', description: 'LED adressables WS2812B (boîtier 5050) sur circuits imprimés. Circuit en Z = 0, LED vers +Z, centre à l’origine.' },
+  { id: 'profile-2020', name: 'Profilés 20 × 20', description: 'Raccords pour profilés aluminium 20 × 20 à rainure de 6 mm (le profilé lui-même : étape « Profilé »).' },
   { id: 'horns', name: 'Palonniers', description: 'Palonniers métalliques pour servomoteurs : cannelure dentée et trous taraudés. Axe de la cannelure sur Z, face de la cannelure en Z = 0.' },
 ];
 
@@ -843,6 +844,115 @@ function makerbeamCube(): ComponentSpec {
 }
 
 /**
+ * Raccord d'angle 3 voies pour profilés 20 × 20 à rainure de 6 mm, à imprimer : un socle
+ * 20 × 20 × 5 (coins R2, allègement 13 × 13 sur 3 mm) qui porte le profilé vertical, et quatre
+ * languettes de 15,5 mm qui glissent dans les rainures : deux couchées (profilés selon −Y et +X,
+ * rainure en dessous) et deux debout (faces X = −10 et Y = +10 du profilé vertical). Chaque
+ * languette est percée Ø 3 à 9,5 mm de sa base, pour une vis de blocage.
+ * Relevé sur le modèle de référence (« Eckverbinder », STEP) ; sans ses congés de 0,3 mm ni le
+ * filet modélisé des trous, invisibles en assemblage.
+ */
+function corner2020(): ComponentSpec {
+  const A = 20;
+  const T = 5;
+  const L = 15.5;
+  const hole = 3;
+  const holeAt = 9.5;
+  const pocket = 13;
+  const pocketDepth = 3;
+  // Section d'une languette (t latéral, d profondeur depuis la face du profilé) : col de 6 mm
+  // sur 1,134 mm, aile de 10 mm jusqu'à 2,634 mm, puis biseau jusqu'à 6 mm de large en d = 5.
+  const neck = 6;
+  const wing = 10;
+  const neckDepth = 1.134;
+  const wingDepth = 2.634;
+  const tongue: { t: number; d: number }[] = [
+    { t: -neck / 2, d: 0 },
+    { t: neck / 2, d: 0 },
+    { t: neck / 2, d: neckDepth },
+    { t: wing / 2, d: neckDepth },
+    { t: wing / 2, d: wingDepth },
+    { t: neck / 2, d: T },
+    { t: -neck / 2, d: T },
+    { t: -wing / 2, d: wingDepth },
+    { t: -wing / 2, d: neckDepth },
+    { t: -neck / 2, d: neckDepth },
+  ];
+  return {
+    collection: 'profile-2020',
+    id: 'corner-3way',
+    name: 'Raccord d’angle 3 voies 2020',
+    description: `Raccord d'angle 3 voies pour profilés 20 × 20 à rainure de 6 mm, à imprimer : socle ${A} × ${A} × ${T} mm pour le profilé vertical, quatre languettes de ${String(L).replace('.', ',')} mm (deux couchées selon −Y et +X, deux debout), chacune percée Ø ${hole} à ${String(holeAt).replace('.', ',')} mm de sa base pour une vis de blocage. Repère : dessous du socle et des profilés horizontaux en Z = 0, profilé vertical sur le socle (X et Y de −10 à 10, à partir de Z = 5), profilés horizontaux selon −Y et +X à partir de Y = −10 et X = 10.`,
+    tags: ['2020', 'profilé', 'aluminium', 'rainure 6', 'angle', 'équerre', 'raccord', '3 voies', 'impression 3D'],
+    dimensions: { A, socle: T, languette: L, trou: hole },
+    build: () => {
+      let { doc, partId } = single('Raccord d’angle 3 voies 2020', '#9dcfed', 'pla');
+      const part = () => findPart(doc, partId)!;
+      const add = <T extends Parameters<typeof addFeature>[2]>(f: T, name: string): T => {
+        const g = named(f, name);
+        doc = addFeature(doc, partId, g);
+        return g;
+      };
+      const draw = (support: SketchSupport, name: string, fn: (p: SketchParams) => SketchParams) => {
+        const r = sketchOn(doc, partId, support, name, fn);
+        doc = r.doc;
+        return r.sketchId;
+      };
+
+      // Socle 20 × 20 × 5, coins verticaux arrondis R2, allègement 13 × 13 sur 3 mm par-dessus.
+      let base: string[] = [];
+      const skBase = draw(XY(0), 'Esquisse du socle', (p) => {
+        const r = rectangle(p, A, A);
+        base = r.lines;
+        return r.sketch;
+      });
+      const exBase = add(makeExtrudeFeature(doc, part(), skBase, T), 'Socle');
+      add(
+        makeFilletFeature(
+          doc,
+          part(),
+          base.map((l, i) => ({ faces: [{ featureId: exBase.id, role: 'side', entityId: l }, { featureId: exBase.id, role: 'side', entityId: base[(i + 1) % 4]! }] })),
+          2,
+        ),
+        'Coins arrondis',
+      );
+      const skPocket = draw(XY(T), 'Esquisse de l’allègement', (p) => rectangle(p, pocket, pocket).sketch);
+      add(makePocketFeature(doc, part(), skPocket, { kind: 'distance', distance: pocketDepth }), 'Allègement');
+
+      // Languettes couchées : section dessinée sur la face du socle, col vers Z = 0.
+      // Plan XZ : u = X, v = Z, normale −Y ; plan YZ : u = Y, v = Z, normale +X.
+      const lying = tongue.map((q) => ({ x: q.t, y: q.d }));
+      const skFront = draw(XZ(A / 2), 'Esquisse de la languette selon −Y', (p) => polygon(p, lying).sketch);
+      add(makeExtrudeFeature(doc, part(), skFront, L), 'Languette selon −Y');
+      const skSide = draw(YZ(A / 2), 'Esquisse de la languette selon +X', (p) => polygon(p, lying).sketch);
+      add(makeExtrudeFeature(doc, part(), skSide, L), 'Languette selon +X');
+
+      // Languettes debout sur le socle : col sur les faces X = −10 et Y = +10 du profilé vertical.
+      const skUp = draw(XY(T), 'Esquisse des languettes debout', (p) => {
+        const left = polygon(p, tongue.map((q) => ({ x: -A / 2 + q.d, y: q.t }))).sketch;
+        return polygon(left, tongue.map((q) => ({ x: q.t, y: A / 2 - q.d }))).sketch;
+      });
+      add(makeExtrudeFeature(doc, part(), skUp, L), 'Languettes debout');
+
+      // Trous Ø 3 à 9,5 mm de la base de chaque languette.
+      const at = A / 2 + holeAt;
+      const skLyingHoles = draw(XY(0), 'Esquisse des trous des languettes couchées', (p) =>
+        circles(p, [
+          { x: 0, y: -at, r: hole / 2 },
+          { x: at, y: 0, r: hole / 2 },
+        ]).sketch,
+      );
+      add(makePocketFeature(doc, part(), skLyingHoles, { kind: 'throughAll' }, 'symmetric'), 'Trous des languettes couchées');
+      const skHoleX = draw(YZ(0), 'Esquisse du trou de la languette X = −10', (p) => circles(p, [{ x: 0, y: T + holeAt, r: hole / 2 }]).sketch);
+      add(makePocketFeature(doc, part(), skHoleX, { kind: 'throughAll' }, 'symmetric'), 'Trou de la languette X = −10');
+      const skHoleY = draw(XZ(0), 'Esquisse du trou de la languette Y = +10', (p) => circles(p, [{ x: 0, y: T + holeAt, r: hole / 2 }]).sketch);
+      add(makePocketFeature(doc, part(), skHoleY, { kind: 'throughAll' }, 'symmetric'), 'Trou de la languette Y = +10');
+      return doc;
+    },
+  };
+}
+
+/**
  * Anneaux de LED WS2812B concentriques (type Treedix 109 LED / 7 anneaux) : LED centrale sur un
  * disque Ø 12, puis des couronnes de 8 mm de large au pas radial de 10 mm (2 mm de jour entre deux
  * couronnes), circuit de 1,6 mm, LED 5050 de 5 × 5 × 1,6 mm. Sans la fenêtre des LED : 81 poches
@@ -951,6 +1061,7 @@ export const COMPONENTS: ComponentSpec[] = [
   servo('mg90s', 'MG90S', MICRO_SERVO, '#737b87', 13.4, 'Micro-servo, pignons métal, couple ≈ 0,22 N·m sous 4,8 V.'),
   discHorn(),
   makerbeamCube(),
+  corner2020(),
   ledRings(6),
   ...LED_RING_COUNTS.map((_, k) => ledRing(k)),
 ];
