@@ -239,13 +239,31 @@ export function addInstance(doc: CadDocument, partId: Id, position: { x: number;
 }
 
 /** Retire une pièce insérée et les liaisons qui la concernent. */
+/** Pièce fixe d'un assemblage : celle choisie, sinon la première insérée ; null s'il n'y en a aucune. */
+export function fixedInstanceId(assembly: Assembly | undefined): Id | null {
+  if (!assembly) return null;
+  if (assembly.fixed === null) return null;
+  if (assembly.fixed && assembly.instances.some((i) => i.id === assembly.fixed)) return assembly.fixed;
+  return assembly.instances[0]?.id ?? null;
+}
+
+/** Choisit la pièce fixe de l'assemblage ouvert (`null` : aucune). */
+export function setFixedInstance(doc: CadDocument, instanceId: Id | null): CadDocument {
+  const assembly = doc.assembly;
+  if (!assembly || (instanceId !== null && !assembly.instances.some((i) => i.id === instanceId))) return doc;
+  return { ...doc, assembly: { ...assembly, fixed: instanceId } };
+}
+
 export function removeInstance(doc: CadDocument, instanceId: Id): CadDocument {
   const assembly = doc.assembly;
   if (!assembly) return doc;
+  const { fixed: _f, ...rest } = assembly;
+  // La pièce fixe retirée : la première restante le devient (comme sans choix).
+  const kept = assembly.fixed === instanceId ? rest : assembly;
   return {
     ...doc,
     assembly: {
-      ...assembly,
+      ...kept,
       instances: assembly.instances.filter((i) => i.id !== instanceId),
       joints: assembly.joints.filter((j) => j.moving.instanceId !== instanceId && j.base.instanceId !== instanceId),
       ...(assembly.couplings

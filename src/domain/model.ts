@@ -487,8 +487,13 @@ export interface SubAssembly extends Assembly {
 }
 
 export interface Assembly {
-  /** La première pièce insérée est fixe. */
+  /** Pièces et blocs insérés (sans `fixed`, le premier est la pièce fixe). */
   instances: AssemblyInstance[];
+  /**
+   * Pièce fixe, qui ne bouge jamais et d'où partent les liaisons : absent, la première insérée ;
+   * `null`, aucune (chaque chaîne de liaisons part de la place enregistrée d'une de ses pièces).
+   */
+  fixed?: Id | null;
   joints: AssemblyJoint[];
   /** Visserie (facultatif). */
   fasteners?: AssemblyFastener[];

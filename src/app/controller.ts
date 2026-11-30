@@ -14,7 +14,9 @@ import {
   updateFastener,
   removeFasteners,
   insertFeatureAfter,
+  fixedInstanceId,
   removeInstance,
+  setFixedInstance,
   removeJoint,
   addCoupling,
   updateCoupling,
@@ -3443,6 +3445,10 @@ export class AppController {
     lastDelta: number;
     /** Appui plan : point attrapé sur le plan, glissement de départ et axes du plan. */
     slide?: { p0: Vec3; x0: number; y0: number; x: Vec3; y: Vec3 };
+    /** −1 : la pièce attrapée est la référence de sa liaison (placée depuis la mobile) : le réglage va en sens inverse. */
+    sign: 1 | -1;
+    /** Pièce attrapée (pour le nom de l'action). */
+    instanceId: Id;
   } | null = null;
 
   setWorkspace(workspace: Workspace): void {
@@ -5344,11 +5350,11 @@ export class AppController {
       return this.explain(inst.subassemblyId ? 'Ce sous-assemblage est un seul bloc : choisissez un repère sur une autre pièce ou un autre bloc.' : 'Choisissez un repère sur une autre pièce : la pièce de référence.');
     }
     // La pièce fixe ne bouge jamais : si elle a été choisie en premier, les rôles sont échangés.
-    const fixedId = s.doc.assembly!.instances[0]!.id;
-    // Pièces déjà tenues (la fixe, et celles placées par une liaison). Si la pièce choisie en
-    // premier l'est déjà et pas l'autre, les rôles sont échangés ; si les deux le sont, la
-    // nouvelle liaison referme une boucle (quadrilatère articulé…) : le solveur la satisfait.
-    const held = new Set([fixedId, ...s.doc.assembly!.joints.map((j) => j.moving.instanceId)]);
+    const fixedId = fixedInstanceId(s.doc.assembly);
+    // Pièces déjà tenues (la fixe, et celles placées par une liaison, dans un sens ou dans
+    // l'autre). Si la pièce choisie en premier l'est déjà et pas l'autre, les rôles sont échangés ;
+    // si les deux le sont, la nouvelle liaison referme une boucle (quadrilatère articulé…).
+    const held = new Set<Id>([...(fixedId ? [fixedId] : []), ...(this.assemblyPlacement()?.placedBy.keys() ?? [])]);
     const swap = mode.moving.instanceId === fixedId || (held.has(mode.moving.instanceId) && !held.has(end.instanceId));
     const [moving, base] = swap ? [end, mode.moving] : [mode.moving, end];
     const closesLoop = held.has(moving.instanceId);
@@ -5869,6 +5875,15 @@ export class AppController {
     this.commit(removeCoupling(this.state.doc, id), 'Supprimer un engrenage', { assemblySelection: null });
   }
 
+  /** Choisit la pièce fixe de l'assemblage ouvert, ou aucune (`null`). */
+  setFixedInstance(instanceId: Id | null): void {
+    const a = this.state.doc.assembly;
+    if (!a || fixedInstanceId(a) === instanceId) return;
+    const name = instanceId ? a.instances.find((i) => i.id === instanceId)?.name : null;
+    if (instanceId && !name) return;
+    this.commit(this.settleLoops(setFixedInstance(this.state.doc, instanceId)), name ? `Rendre « ${name} » fixe` : 'Aucune pièce fixe');
+  }
+
   removeJoint(jointId: Id): void {
     this.commit(removeJoint(this.state.doc, jointId), 'Supprimer une liaison', { assemblySelection: null });
   }
@@ -5877,10 +5892,17 @@ export class AppController {
   assemblyDrag(event: AssemblyDragEvent): void {
     const s = this.state;
     if (event.phase === 'start') {
-      const joint = s.doc.assembly?.joints.find((j) => j.moving.instanceId === event.key.split('/')[0]);
-      const frames = joint && this.assemblyPlacement()?.jointFrames.get(joint.id);
+      // Liaison qui place la pièce attrapée, dans un sens ou dans l'autre.
+      const instanceId = event.key.split('/')[0]!;
+      const placement = this.assemblyPlacement();
+      const by = placement?.placedBy.get(instanceId);
+      const joint = by && s.doc.assembly?.joints.find((j) => j.id === by.jointId);
+      const frames = joint && placement?.jointFrames.get(joint.id);
       if (!joint || !frames) return;
+      const sign: 1 | -1 = by.reversed ? -1 : 1;
       const free = jointFreedoms(joint.kind);
+      // Rotule attrapée par sa pièce de référence : pas de manipulation directe (réglages du panneau).
+      if (free.tilt && by.reversed) return this.set({ assemblySelection: { kind: 'joint', id: joint.id } });
       if (free.tilt && event.point) {
         // Rotule : le point attrapé suit la souris sur une sphère centrée sur la rotule.
         const center = frames.base.origin;
@@ -5897,6 +5919,8 @@ export class AppController {
           s0: 0,
           lastDelta: 0,
           ball: { center, grab: g, radius, axis0: frames.moving.normal, flip: joint.flip, base: { x: frames.base.xAxis, y: frames.base.yAxis, z: frames.base.normal } },
+          sign,
+          instanceId,
         };
         this.set({ assemblySelection: { kind: 'joint', id: joint.id } });
         return;
@@ -5906,14 +5930,14 @@ export class AppController {
       // Appui plan : glisser fait glisser la pièce sur le plan ; avec Maj, elle tourne sur place.
       const grab = free.slide && !event.shift ? rayPlane(event.ray, origin, axis) : null;
       if (grab) {
-        this.drag = { jointId: joint.id, rotate: false, origin, axis, startAngle: joint.angle, startOffset: joint.offset, ref: null, s0: 0, lastDelta: 0, slide: { p0: grab, x0: joint.slideX ?? 0, y0: joint.slideY ?? 0, x: frames.base.xAxis, y: frames.base.yAxis } };
+        this.drag = { jointId: joint.id, rotate: false, origin, axis, startAngle: joint.angle, startOffset: joint.offset, ref: null, s0: 0, lastDelta: 0, slide: { p0: grab, x0: joint.slideX ?? 0, y0: joint.slideY ?? 0, x: frames.base.xAxis, y: frames.base.yAxis }, sign, instanceId };
         this.set({ assemblySelection: { kind: 'joint', id: joint.id } });
         return;
       }
       const rotate = free.angle && (!free.offset || !event.shift);
       const p = rotate ? rayPlane(event.ray, origin, axis) : null;
       const s0 = rotate ? 0 : rayAxisParam(event.ray, origin, axis);
-      this.drag = { jointId: joint.id, rotate, origin, axis, startAngle: joint.angle, startOffset: joint.offset, ref: p ? sub3(p, origin) : null, s0: s0 ?? 0, lastDelta: 0 };
+      this.drag = { jointId: joint.id, rotate, origin, axis, startAngle: joint.angle, startOffset: joint.offset, ref: p ? sub3(p, origin) : null, s0: s0 ?? 0, lastDelta: 0, sign, instanceId };
       this.set({ assemblySelection: { kind: 'joint', id: joint.id } });
       return;
     }
@@ -5942,7 +5966,7 @@ export class AppController {
         const p = rayPlane(event.ray, drag.origin, drag.axis);
         if (!p) return;
         const d = sub3(p, drag.slide.p0);
-        this.setJointLive(joint.id, { slideX: Math.round((drag.slide.x0 + dot3(d, drag.slide.x)) * 100) / 100, slideY: Math.round((drag.slide.y0 + dot3(d, drag.slide.y)) * 100) / 100 });
+        this.setJointLive(joint.id, { slideX: Math.round((drag.slide.x0 + drag.sign * dot3(d, drag.slide.x)) * 100) / 100, slideY: Math.round((drag.slide.y0 + drag.sign * dot3(d, drag.slide.y)) * 100) / 100 });
         return;
       }
       if (drag.rotate) {
@@ -5954,18 +5978,18 @@ export class AppController {
         while (delta - drag.lastDelta > 180) delta -= 360;
         while (delta - drag.lastDelta < -180) delta += 360;
         drag.lastDelta = delta;
-        const angle = Math.round(clampToLimits(drag.startAngle + delta, joint.angleLimits) * 10) / 10;
+        const angle = Math.round(clampToLimits(drag.startAngle + drag.sign * delta, joint.angleLimits) * 10) / 10;
         this.setJointLive(joint.id, { angle });
       } else {
         const t = rayAxisParam(event.ray, drag.origin, drag.axis);
         if (t === null) return;
-        const offset = Math.round(clampToLimits(drag.startOffset + (t - drag.s0), joint.offsetLimits) * 100) / 100;
+        const offset = Math.round(clampToLimits(drag.startOffset + drag.sign * (t - drag.s0), joint.offsetLimits) * 100) / 100;
         this.setJointLive(joint.id, { offset });
       }
       return;
     }
     this.drag = null;
-    const inst = s.doc.assembly?.instances.find((i) => i.id === joint.moving.instanceId);
+    const inst = s.doc.assembly?.instances.find((i) => i.id === drag.instanceId);
     this.commitLive(`Déplacer « ${inst?.name ?? 'la pièce'} »`);
   }
 
