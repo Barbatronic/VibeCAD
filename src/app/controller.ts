@@ -43,7 +43,22 @@ import {
   updateFeature,
 } from '../domain/document';
 import { renderSettings, storedRender, type RenderSettings } from '../domain/render';
-import { addIndependentCopy, addLinkedCopy, createEnsemble, dissolveEnsemble, ensembleOf, movePartToEnsemble, partIsJointed, renameEnsemble } from '../domain/ensembles';
+import {
+  addIndependentCopy,
+  addLinkedCopy,
+  createEnsemble,
+  dissolveEnsemble,
+  ensembleInsertions,
+  ensembleIsJointed,
+  ensembleOf,
+  ensembleParent,
+  ensembleParts,
+  moveEnsembleTo,
+  movePartToEnsemble,
+  partIsJointed,
+  renameEnsemble,
+  wrapEnsemble,
+} from '../domain/ensembles';
 import { addFolder, folderList, removeFolder, renameFolder, setFolderVisible, setPartFolder } from '../domain/folders';
 import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, Part, PartComponent } from '../domain/model';
 import { ASSEMBLY_STUDY } from '../domain/model';
@@ -1311,6 +1326,31 @@ export class AppController {
     this.commit(doc, name ? `Ranger « ${part.name} » dans l’ensemble « ${name} »` : `Sortir « ${part.name} » de son ensemble`);
   }
 
+  /** Range un ensemble dans un autre, ou le remet dans l'assemblage principal (`null`), sans le déplacer. */
+  moveEnsembleTo(subId: Id, target: Id | null): void {
+    const list = subassemblyList(this.state.doc);
+    const sub = list.find((s) => s.id === subId);
+    if (!sub || ensembleParent(this.state.doc, subId) === target) return;
+    if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
+    if (target && subassemblyContains(this.state.doc, subId, target)) return this.explain('Un ensemble ne peut pas se ranger dans lui-même, ni dans un ensemble qu’il contient.');
+    if (ensembleIsJointed(this.state.doc, subId)) return this.explain(`« ${sub.name} » porte des liaisons ou de la visserie : retirez-les d’abord en mode Assembler.`);
+    const doc = this.keepOpenLevel(moveEnsembleTo(this.state.doc, subId, target));
+    if (doc === this.state.doc) return;
+    const name = list.find((s) => s.id === target)?.name;
+    this.commit(doc, name ? `Ranger l’ensemble « ${sub.name} » dans « ${name} »` : `Sortir l’ensemble « ${sub.name} » de son ensemble`, { assemblySelection: null });
+  }
+
+  /** Crée un ensemble qui contient celui-ci, à sa place ; rend son identifiant. */
+  wrapEnsemble(subId: Id): Id | null {
+    const sub = subassemblyList(this.state.doc).find((s) => s.id === subId);
+    if (!sub) return null;
+    if (this.state.mode.kind !== 'model') return (this.explain('Terminez d’abord l’opération en cours.'), null);
+    if (ensembleIsJointed(this.state.doc, subId)) return (this.explain(`« ${sub.name} » porte des liaisons ou de la visserie : retirez-les d’abord en mode Assembler.`), null);
+    const r = wrapEnsemble(this.state.doc, subId);
+    this.commit(this.keepOpenLevel(r.doc), 'Nouvel ensemble', { assemblySelection: null });
+    return r.id;
+  }
+
   renameEnsemble(subId: Id, name: string): void {
     const clean = name.trim();
     if (!clean) return;
@@ -1323,8 +1363,12 @@ export class AppController {
     const sub = subassemblyList(this.state.doc).find((s) => s.id === subId);
     if (!sub) return;
     if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
-    const users = subassemblyUses(this.state.doc, subId).filter((u) => u !== 'l’assemblage principal');
-    if (users.length) return this.explain(`« ${sub.name} » est inséré dans ${users.join(', ')} : retirez-le d’abord de là.`);
+    // Inséré ailleurs que là où il est rangé : son contenu n'aurait pas de place unique.
+    const closed = closedDocument(this.state.doc);
+    const parent = ensembleParent(closed, subId);
+    const elsewhere = [...new Set(ensembleInsertions(closed, subId).filter((b) => b.container !== parent).map((b) => b.container))];
+    const names = elsewhere.map((id) => (id ? `« ${subassemblyList(closed).find((s) => s.id === id)?.name ?? '?'} »` : 'l’assemblage principal'));
+    if (names.length) return this.explain(`« ${sub.name} » est aussi inséré dans ${names.join(', ')} : retirez-le d’abord de là.`);
     this.commit(dissolveEnsemble(this.state.doc, subId), `Défaire l’ensemble « ${sub.name} »`, { assemblySelection: null });
     if (sub.joints.length) this.toast('info', `Ensemble « ${sub.name} » défait : ses liaisons internes sont perdues.`, { actionLabel: 'Annuler', action: () => this.undo() });
   }
@@ -1381,7 +1425,7 @@ export class AppController {
   toggleEnsembleVisible(subId: Id): void {
     const sub = subassemblyList(this.state.doc).find((s) => s.id === subId);
     if (!sub) return;
-    const ids = new Set(sub.instances.map((i) => i.partId));
+    const ids = ensembleParts(this.state.doc, subId);
     const parts = this.state.doc.parts.filter((p) => ids.has(p.id));
     if (parts.length === 0) return;
     const show = parts.some((p) => !p.visible);
