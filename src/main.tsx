@@ -12,6 +12,7 @@ import { ProjectStore } from './persistence/db';
 import { WorkerSimRunner } from './sim/runner';
 import { App } from './ui/App';
 import { ControllerContext } from './ui/context';
+import { LAZY_LOAD_FAILED } from './ui/lazy';
 
 async function boot(): Promise<void> {
   setupInstall();
@@ -21,6 +22,11 @@ async function boot(): Promise<void> {
   const simulation = new WorkerSimRunner(() => new Worker(new URL('./workers/sim.worker.ts', import.meta.url), { type: 'module', name: 'simulation' }));
   const controller = new AppController(store, { client, projects, simulation });
   setupOffline((offline) => store.patch({ offline }));
+  // Un écran chargé à la demande introuvable (version publiée entre-temps) : on propose de
+  // recharger la nouvelle version (« Mettre à jour » dans la barre d'état).
+  const stale = () => store.patch({ offline: { status: 'update-ready' } });
+  window.addEventListener(LAZY_LOAD_FAILED, stale);
+  window.addEventListener('vite:preloadError', stale);
   installKeyboard(controller);
   window.addEventListener('beforeunload', (e) => {
     const s = store.get();

@@ -196,3 +196,19 @@ test('envoyer au slicer : un clic télécharge le plateau, le réglage du naviga
   await page.waitForFunction(() => (window as any).vibecad?.controller);
   await expect.poll(() => appState(page, (s) => s.slicerHelpSeen)).toBe(true);
 });
+
+test('écran introuvable (version publiée entre-temps) : « Mettre à jour » proposé, qui recharge la page', async ({ page }) => {
+  await openApp(page);
+  // Le code de l'atelier Fabrication ne se télécharge pas, comme après une nouvelle publication.
+  await page.route(/FabricationUi/, (route) => route.abort());
+  await page.click('#tab-fabrication');
+  const bar = page.locator('.statusbar');
+  await expect(bar).toContainText('Nouvelle version disponible');
+  await expect(page.locator('#fab-print')).toHaveCount(0);
+  // Le fichier redevient disponible ; « Mettre à jour » recharge la page, l'atelier s'ouvre.
+  await page.unroute(/FabricationUi/);
+  await Promise.all([page.waitForEvent('load'), bar.getByRole('button', { name: 'Mettre à jour' }).click()]);
+  await page.waitForFunction(() => (window as any).vibecad?.store?.get().kernel.status === 'ready', null, { timeout: 60_000 });
+  await page.click('#tab-fabrication');
+  await expect(page.locator('#fab-print')).toBeVisible();
+});
