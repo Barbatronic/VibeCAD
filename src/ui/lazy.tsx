@@ -7,6 +7,9 @@
 import type { ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 
+/** Événement de `window` : le code d'un écran chargé à la demande n'a pas pu être téléchargé. */
+export const LAZY_LOAD_FAILED = 'vibecad:lazy-load-failed';
+
 /** Composant dont le module est importé à son premier affichage (rien n'est montré d'ici là). */
 function lazyComponent<P extends object>(load: () => Promise<ComponentType<P>>): (props: P) => preact.JSX.Element | null {
   let Loaded: ComponentType<P> | null = null;
@@ -16,10 +19,20 @@ function lazyComponent<P extends object>(load: () => Promise<ComponentType<P>>):
     useEffect(() => {
       if (Loaded) return;
       let alive = true;
-      pending ??= load().then((c) => {
-        Loaded = c;
-      });
-      void pending.then(() => alive && refresh((n) => n + 1));
+      pending ??= load().then(
+        (c) => {
+          Loaded = c;
+        },
+        (error: unknown) => {
+          // Fichier introuvable : en général, une nouvelle version a été publiée pendant que la
+          // page était ouverte (ses fichiers ont changé de nom). On le signale (barre d'état :
+          // « Mettre à jour », qui recharge la page) ; le prochain affichage réessaie (utile si
+          // c'était une coupure réseau ; le navigateur peut garder l'échec jusqu'au rechargement).
+          pending = null;
+          window.dispatchEvent(new CustomEvent(LAZY_LOAD_FAILED, { detail: error }));
+        },
+      );
+      void pending.then(() => alive && Loaded && refresh((n) => n + 1));
       return () => {
         alive = false;
       };
