@@ -9,9 +9,16 @@
 import { createId } from './ids';
 import type { Assembly, AssemblyFastener, AssemblyInstance, CadDocument, Id, SubAssembly } from './model';
 
+/** Contenu d'un sous-assemblage : toujours le même objet pour le même sous-assemblage (calculs en cache). */
+const contents = new WeakMap<SubAssembly, Assembly>();
 const contentOf = (s: SubAssembly): Assembly => {
-  const { id: _id, name: _name, ...rest } = s;
-  return rest;
+  let content = contents.get(s);
+  if (!content) {
+    const { id: _id, name: _name, ...rest } = s;
+    content = rest;
+    contents.set(s, content);
+  }
+  return content;
 };
 
 /** Document avec le sous-assemblage `id` ouvert (un autre ouvert est d'abord refermé). */

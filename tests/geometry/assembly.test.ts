@@ -257,3 +257,37 @@ describe('pièce fixe choisie', () => {
     expect([plate[12], plate[13], plate[14]]).toEqual([0, 0, 0]);
   });
 });
+
+describe('placement en cache', () => {
+  it('même résultat tant que rien ne change ; recalculé si ce qu’il a lu change', () => {
+    const { doc, plateId, pinId } = plateAndPin();
+    const m = meshes(doc);
+    const pinLcs = circleLcs(doc, m.get(pinId)!, pinId, 0);
+    const plateLcs = circleLcs(doc, m.get(plateId)!, plateId, 5);
+    // La goupille est dans un bloc ; le pivot s'accroche à elle à travers le bloc.
+    const inner: Assembly = { instances: [{ id: 'b1', partId: pinId, name: 'Goupille', position: { x: 0, y: 0, z: 0 } }], joints: [] };
+    const assembly: Assembly = {
+      instances: [
+        { id: 'i1', partId: plateId, name: 'Plaque', position: { x: 0, y: 0, z: 0 } },
+        { id: 'i2', partId: '', subassemblyId: 'sa', name: 'Bloc', position: { x: 50, y: 0, z: 0 } },
+      ],
+      joints: [{ id: 'j1', name: 'Pivot', kind: 'revolute', moving: { instanceId: 'i2', member: ['b1'], lcs: pinLcs }, base: { instanceId: 'i1', lcs: plateLcs }, flip: false, angle: 0, offset: 0 }],
+    };
+    let content = inner;
+    const options = { subassemblyOf: () => content };
+    const first = solveAssembly(assembly, (id) => m.get(id), options);
+    expect(first.issues.size).toBe(0);
+    expect(solveAssembly(assembly, (id) => m.get(id), options)).toBe(first);
+    // Le bloc change de contenu (goupille décalée dans le bloc) : nouveau calcul, bloc replacé.
+    content = { ...inner, instances: [{ ...inner.instances[0]!, position: { x: 7, y: 0, z: 0 } }] };
+    const second = solveAssembly(assembly, (id) => m.get(id), options);
+    expect(second).not.toBe(first);
+    expect(second.matrices.get('i2')![12]).toBeCloseTo(first.matrices.get('i2')![12]! - 7, 6);
+    // Un maillage change (pièce recalculée) : nouveau calcul.
+    const other = new Map(m);
+    other.set(plateId, { ...m.get(plateId)! });
+    expect(solveAssembly(assembly, (id) => other.get(id), options)).not.toBe(second);
+    // Liaison pilotée (animation) : calcul à part, le placement ordinaire reste en cache.
+    expect(solveAssembly(assembly, (id) => m.get(id), { ...options, driver: 'j1' })).not.toBe(second);
+  });
+});
