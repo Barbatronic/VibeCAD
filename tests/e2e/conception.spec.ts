@@ -162,6 +162,21 @@ test('ouverture d’un projet lourd : barre d’avancement jusqu’au bout du ca
   await expect.poll(() => appState(page, (s) => s.display[s.doc.parts[0].id]?.result.analysis?.solidCount)).toBe(1);
 });
 
+test('ouverture qui n’avance plus : message avec « Recharger la page »', async ({ page }) => {
+  const text = readFileSync('tests/fixtures/library/bearings/608-2rs.vibecad', 'utf8');
+  await openApp(page);
+  // Le calcul ne répond plus (comme une page restée sur une version précédente) ; délai raccourci.
+  await page.evaluate((t) => {
+    const c = (window as any).vibecad.controller;
+    c.openingStallMs = 500;
+    c.deps.client.evaluate = () => new Promise(() => {});
+    c.loadFromText(t, { savedAt: null, dirty: false });
+  }, text);
+  const toast = page.locator('.toast', { hasText: 'n’avance plus' });
+  await expect(toast).toBeVisible();
+  await expect(toast.getByRole('button', { name: 'Recharger la page' })).toBeVisible();
+});
+
 test('moniteur de charge : pastille de la barre d’état, détail et relevé', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openApp(page);

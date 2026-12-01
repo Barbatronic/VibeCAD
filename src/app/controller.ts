@@ -169,6 +169,33 @@ export class AppController {
   private readonly autosave: AutosaveScheduler | null;
   private toastId = 1;
   private evalSeq = 0;
+  /**
+   * Ouverture d'un projet qui n'avance plus (barre d'avancement immobile) : au-delà de ce délai,
+   * on propose de recharger la page. Modifiable pour les tests.
+   */
+  openingStallMs = 30_000;
+  private openingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * (Re)lance la surveillance de l'ouverture en cours. Si l'avancement est le même au bout du
+   * délai, le calcul ne répond sans doute plus (en général : page restée sur une version
+   * précédente pendant une mise à jour) ; un message propose de recharger la page.
+   */
+  private watchOpening(): void {
+    if (this.openingTimer) clearTimeout(this.openingTimer);
+    this.openingTimer = null;
+    const watched = this.state.opening;
+    if (!watched) return;
+    this.openingTimer = setTimeout(() => {
+      this.openingTimer = null;
+      const now = this.state.opening;
+      if (!now || now.name !== watched.name || now.progress !== watched.progress) return;
+      this.toast('error', `L’ouverture de « ${now.name} » n’avance plus. Si VibeCAD vient d’être mis à jour, recharger la page la débloque (le projet est conservé).`, {
+        actionLabel: 'Recharger la page',
+        action: () => applyUpdate(),
+      });
+    }, this.openingStallMs);
+  }
   private previewSeq = 0;
   private fitPending = true;
   /** Nouvelle esquisse en cours de création (pas encore dans le document). */
@@ -939,6 +966,7 @@ export class AppController {
       },
     });
     this.fitPending = true;
+    this.watchOpening();
     void this.deps.projects?.setSetting('lastProjectId', doc.id).catch(() => undefined);
     void this.evaluate();
     if (meta.dirty) this.autosave?.schedule(doc, meta.savedAt);
@@ -986,7 +1014,10 @@ export class AppController {
     const onProgress = this.state.opening
       ? (progress: number) => {
           const o = this.state.opening;
-          if (o && seq === this.evalSeq) this.set({ opening: { ...o, progress } });
+          if (o && seq === this.evalSeq) {
+            this.set({ opening: { ...o, progress } });
+            this.watchOpening();
+          }
         }
       : undefined;
     try {
