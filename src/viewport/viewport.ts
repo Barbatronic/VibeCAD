@@ -846,22 +846,63 @@ export class Viewport {
     this.rig.look(dir, saved.up, saved.target, dir.length(), true);
   }
 
+  /** Sélection affichée : sa clé, les pièces qu'elle touche, et la pièce de chaque surlignage. */
+  private selectionKey = '';
+  private selectionParts: (PartObject | undefined)[] = [];
+  private selectionMaterials: Material[] = [];
+  private overlayPart = new Map<Object3D, PartObject>();
+
+  /**
+   * Surlignage de la sélection. Une pièce choisie entière désigne toutes ses arêtes : elles forment
+   * un seul trait par pièce, avec une seule matière pour toute la sélection (et non un objet et une
+   * matière par arête, qui coûtaient cher à chaque clic sur un assemblage). Même sélection sur les
+   * mêmes pièces : rien n'est reconstruit, les surlignages suivent seulement la place des pièces.
+   */
   private syncSelection(selection: ViewSelection[]): void {
-    for (const o of this.selectionOverlays) this.disposeOverlay(o);
+    const key = `${this.palette.selection}#${selection.map((s) => `${s.partId}:${s.kind}:${s.index}`).join('|')}`;
+    const ids = [...new Set(selection.map((s) => s.partId))];
+    const parts = ids.map((id) => this.parts.get(id));
+    if (key === this.selectionKey && parts.length === this.selectionParts.length && parts.every((p, i) => p === this.selectionParts[i])) {
+      for (const o of this.selectionOverlays) {
+        const part = this.overlayPart.get(o);
+        if (part) this.placeOverlay(o, part);
+      }
+      return;
+    }
+    for (const o of this.selectionOverlays) {
+      o.parent?.remove(o);
+      // La géométrie d'une face partage les attributs du maillage de la pièce : seul le trait a la sienne.
+      if (o instanceof LineSegments2) o.geometry.dispose();
+    }
+    for (const m of this.selectionMaterials) m.dispose();
     this.selectionOverlays = [];
-    for (const sel of selection) {
-      const part = this.parts.get(sel.partId);
-      if (!part) continue;
-      const overlay =
-        sel.kind === 'face'
-          ? part.faceOverlay(sel.index, hatchMaterial(this.palette.selection, 0.8))
-          : part.edgeOverlay(sel.index, this.resolved(fatLineMaterial(this.palette.selection, 4, { depthTest: false })));
-      if (overlay) {
+    this.selectionMaterials = [];
+    this.overlayPart.clear();
+    this.selectionKey = key;
+    this.selectionParts = parts;
+    if (selection.length === 0) return;
+    const hatch = hatchMaterial(this.palette.selection, 0.8);
+    const line = this.resolved(fatLineMaterial(this.palette.selection, 4, { depthTest: false }));
+    this.selectionMaterials = [hatch, line];
+    ids.forEach((id, i) => {
+      const part = parts[i];
+      if (!part) return;
+      const mine = selection.filter((s) => s.partId === id);
+      const overlays = [
+        ...mine.filter((s) => s.kind === 'face').map((s) => part.faceOverlay(s.index, hatch)),
+        part.edgesOverlay(
+          mine.filter((s) => s.kind === 'edge').map((s) => s.index),
+          line,
+        ),
+      ];
+      for (const overlay of overlays) {
+        if (!overlay) continue;
         this.placeOverlay(overlay, part);
         this.overlayGroup.add(overlay);
         this.selectionOverlays.push(overlay);
+        this.overlayPart.set(overlay, part);
       }
-    }
+    });
   }
 
   private spotlightPart: PartObject | null = null;

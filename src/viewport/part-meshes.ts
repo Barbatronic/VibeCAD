@@ -335,6 +335,23 @@ export class PartObject {
   }
 
   /** Trait épais de surlignage d'une arête. */
+  /** Plusieurs arêtes en un seul trait (une pièce sélectionnée entière : un objet, pas un par arête). */
+  edgesOverlay(edgeIndices: readonly number[], material: LineMaterial): LineSegments2 | null {
+    const edges = edgeIndices.map((i) => this.data.edges[i]).filter((e): e is NonNullable<typeof e> => !!e);
+    if (edges.length === 0) return null;
+    const positions = new Float32Array(edges.reduce((n, e) => n + e.count * 3, 0));
+    let at = 0;
+    for (const e of edges) {
+      positions.set(this.data.edgePositions.subarray(e.start * 3, (e.start + e.count) * 3), at);
+      at += e.count * 3;
+    }
+    const geometry = new LineSegmentsGeometry();
+    geometry.setPositions(positions);
+    const line = new LineSegments2(geometry, material);
+    line.renderOrder = 21;
+    return line;
+  }
+
   edgeOverlay(edgeIndex: number, material: LineMaterial): LineSegments2 | null {
     const edge = this.data.edges[edgeIndex];
     if (!edge) return null;
