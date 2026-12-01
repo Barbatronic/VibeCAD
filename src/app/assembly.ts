@@ -292,11 +292,17 @@ function transformFrame(m: Mat4, f: Frame3D): Frame3D {
  * Contenu d'un bloc inséré, tel qu'il est placé à cette insertion : pour un bloc souple, ses
  * liaisons internes prennent les réglages propres à l'insertion.
  */
+const flexibleContent = new WeakMap<AssemblyInstance, { content: Assembly; result: Assembly }>();
 export function blockContent(inst: AssemblyInstance, options: SolveOptions): Assembly | undefined {
   const content = inst.subassemblyId ? options.subassemblyOf?.(inst.subassemblyId) : undefined;
   if (!content || !inst.flexible || !inst.jointValues) return content;
+  // Même objet tant que le bloc et l'insertion sont inchangés (le calcul du bloc reste en cache).
+  const known = flexibleContent.get(inst);
+  if (known?.content === content) return known.result;
   const values = inst.jointValues;
-  return { ...content, joints: content.joints.map((j) => (values[j.id] ? { ...j, angle: values[j.id]!.angle, offset: values[j.id]!.offset } : j)) };
+  const result = { ...content, joints: content.joints.map((j) => (values[j.id] ? { ...j, angle: values[j.id]!.angle, offset: values[j.id]!.offset } : j)) };
+  flexibleContent.set(inst, { content, result });
+  return result;
 }
 
 /**
@@ -345,7 +351,59 @@ export function endPart(
   return r ? { partId: r.partId, matrix: r.matrix } : null;
 }
 
+/**
+ * Ce qu'un calcul a lu : maillage ou esquisses d'une pièce, contenu d'un sous-assemblage. Le
+ * résultat reste valable tant que chacune de ces lectures rend le même objet (tout est immuable).
+ */
+type SolveDep = { kind: 'mesh' | 'sketches' | 'sub'; id: Id; value: unknown };
+const solveCache = new WeakMap<Assembly, { key: string; deps: SolveDep[]; result: AssemblyPlacement }[]>();
+/** Résultats gardés par assemblage (réglages pilotés différents : animation, scénario…). */
+const SOLVE_CACHE_SIZE = 4;
+
+function readDep(d: SolveDep, meshOf: (partId: Id) => MeshData | null | undefined, options: SolveOptions): unknown {
+  return d.kind === 'mesh' ? meshOf(d.id) : d.kind === 'sketches' ? options.sketchesOf?.(d.id) : options.subassemblyOf?.(d.id);
+}
+
+/**
+ * Place toutes les pièces insérées (voir `solveAssemblyNow`), avec un cache : la vue, les
+ * panneaux et les outils redemandent le même placement à chaque affichage, et un assemblage
+ * fait de sous-assemblages imbriqués recalcule chaque bloc pour chaque liaison qui s'y accroche.
+ * Le résultat est rendu tel quel tant que l'assemblage (même objet) et tout ce que le calcul a
+ * lu (maillages, esquisses, contenus des blocs) sont inchangés. Il ne doit pas être modifié.
+ */
 export function solveAssembly(
+  assembly: Assembly,
+  meshOf: (partId: Id) => MeshData | null | undefined,
+  options: SolveOptions = {},
+  depth = 0,
+): AssemblyPlacement {
+  const key = `${depth}|${options.driver ?? ''}|${(options.drivers ?? []).join(',')}|${options.sketchesOf ? 1 : 0}${options.subassemblyOf ? 1 : 0}`;
+  const entries = solveCache.get(assembly) ?? [];
+  // Vérifier une entrée relit ses dépendances par les fonctions reçues : un calcul englobant qui
+  // les suit les enregistre ainsi aussi.
+  const hit = entries.find((e) => e.key === key && e.deps.every((d) => readDep(d, meshOf, options) === d.value));
+  if (hit) return hit.result;
+  const deps: SolveDep[] = [];
+  const seen = new Set<string>();
+  const track = <T,>(kind: SolveDep['kind'], id: Id, value: T): T => {
+    if (!seen.has(`${kind}:${id}`)) {
+      seen.add(`${kind}:${id}`);
+      deps.push({ kind, id, value });
+    }
+    return value;
+  };
+  const trackedMeshOf = (partId: Id) => track('mesh', partId, meshOf(partId));
+  const tracked: SolveOptions = {
+    ...options,
+    ...(options.sketchesOf ? { sketchesOf: (partId: Id) => track('sketches', partId, options.sketchesOf!(partId)) } : {}),
+    ...(options.subassemblyOf ? { subassemblyOf: (id: Id) => track('sub', id, options.subassemblyOf!(id)) } : {}),
+  };
+  const result = solveAssemblyNow(assembly, trackedMeshOf, tracked, depth);
+  solveCache.set(assembly, [{ key, deps, result }, ...entries.filter((e) => e.key !== key)].slice(0, SOLVE_CACHE_SIZE));
+  return result;
+}
+
+function solveAssemblyNow(
   assembly: Assembly,
   meshOf: (partId: Id) => MeshData | null | undefined,
   options: SolveOptions = {},
