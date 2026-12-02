@@ -588,12 +588,21 @@ export class AppController {
 
   /** Insère la pièce dans l'assemblage dès que son volume est calculé. */
   private async insertWhenComputed(partId: Id, timeout = 30_000): Promise<void> {
-    const start = Date.now();
-    while (Date.now() - start < timeout) {
-      if ((this.state.display[partId]?.result.analysis?.solidCount ?? 0) > 0) return this.insertInstance(partId);
-      await new Promise((r) => setTimeout(r, 100));
+    // La pose d'office (`placeMissingParts`) laisse cette pièce de côté : sinon elle serait posée deux fois.
+    this.insertPending.add(partId);
+    try {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        if ((this.state.display[partId]?.result.analysis?.solidCount ?? 0) > 0) return this.insertInstance(partId);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    } finally {
+      this.insertPending.delete(partId);
     }
   }
+
+  /** Pièces dont l'insertion dans l'assemblage attend la fin de leur calcul. */
+  private readonly insertPending = new Set<Id>();
 
   // ----- Collisions de l'assemblage
 
@@ -3555,7 +3564,7 @@ export class AppController {
     if (s.doc.editingSubassembly) return false;
     const placed = new Set<Id>();
     for (const a of [s.doc.assembly, ...(s.doc.subassemblies ?? [])]) for (const i of a?.instances ?? []) if (i.partId) placed.add(i.partId);
-    const missing = s.doc.parts.filter((p) => !placed.has(p.id) && (s.display[p.id]?.result.analysis?.solidCount ?? 0) > 0);
+    const missing = s.doc.parts.filter((p) => !placed.has(p.id) && !this.insertPending.has(p.id) && (s.display[p.id]?.result.analysis?.solidCount ?? 0) > 0);
     if (missing.length === 0) return false;
     const existing = s.doc.assembly?.instances.length ?? 0;
     let doc = s.doc;
