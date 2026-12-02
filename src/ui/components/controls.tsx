@@ -49,6 +49,9 @@ export function IconButton(props: {
   disabled?: boolean;
   small?: boolean;
   pressed?: boolean;
+  /** Bouton qui ouvre un menu (ouvert ou non). */
+  menu?: boolean;
+  expanded?: boolean;
 }) {
   return (
     <button
@@ -58,6 +61,8 @@ export function IconButton(props: {
       title={props.label}
       aria-label={props.label}
       aria-pressed={props.pressed}
+      aria-haspopup={props.menu ? 'menu' : undefined}
+      aria-expanded={props.menu ? !!props.expanded : undefined}
       disabled={props.disabled}
       onClick={(e) => {
         e.stopPropagation();

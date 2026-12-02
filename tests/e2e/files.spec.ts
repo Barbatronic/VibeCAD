@@ -74,8 +74,8 @@ test('exporter en STEP, importer le fichier dans un nouveau projet et le retrouv
   await expect.poll(() => appState(page, (s) => s.doc.parts[0].features.length)).toBe(0);
 
   // Import du fichier STEP exporté.
-  await openFileMenu(page);
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /Importer un fichier/ }).click()]);
+  await page.click('#part-import');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /Fichier STEP ou STL/ }).click()]);
   await chooser.setFiles('tests/output/e2e-export.step');
   const dialog = page.getByRole('dialog', { name: /Importer/ });
   await expect(dialog.getByText(/1 solide trouvé/)).toBeVisible();

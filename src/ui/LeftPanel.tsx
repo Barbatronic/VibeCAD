@@ -11,6 +11,7 @@ import { closedDocument, subassemblyContains } from '../domain/subassemblies';
 import { fixedInstanceId } from '../domain/document';
 import { ensembleParent, ensembleParts, ensemblePath } from '../domain/ensembles';
 import { useAppState, useController } from './context';
+import { APP_NAME } from '../meta';
 import { AssemblySection } from './AssemblyUi';
 import { FabricationSection, RenderSection, SimulationSection, VersionsSection } from './lazy';
 import { ParametersSection } from './ParametersUi';
@@ -185,6 +186,11 @@ function PartsSection() {
   const asm = useAppState((s) => s.workspace === 'assembly');
   const asmSel = useAppState((s) => (s.assemblySelection?.kind === 'instance' ? s.assemblySelection.id : null));
   const canSubs = useAppState((s) => allows(s.level, 'assembly:subassemblies'));
+  const canStep = useAppState((s) => allows(s.level, 'import-step'));
+  const canBoard = useAppState((s) => allows(s.level, 'workspace:assembly'));
+  /** Menu « Importer » de l'en-tête (position d'ouverture). */
+  const [importMenu, setImportMenu] = useState<{ x: number; y: number } | null>(null);
+  const importClosedAt = useRef(0);
   const ensembles = closed.subassemblies ?? NO_ENSEMBLES;
   const canEnsemble = useAppState((s) => allows(s.level, 'workspace:assembly'));
   /** Contenu d'un niveau : l'assemblage principal (`null`) ou un ensemble. */
@@ -614,13 +620,37 @@ function PartsSection() {
           />
         ) : null}
         <IconButton
-          id="part-component"
+          id="part-import"
           icon="import"
-          label={busy ? 'Insérer un composant (terminez d’abord l’opération en cours)' : 'Insérer un composant d’une bibliothèque (roulement, moteur, poulie…)'}
+          label={busy ? 'Importer (terminez d’abord l’opération en cours)' : 'Importer : composant, projet, STEP…'}
           small
           disabled={busy}
-          onClick={() => c.openComponents()}
+          menu
+          expanded={importMenu !== null}
+          onClick={(e: MouseEvent) => {
+            // Clic sur le bouton menu ouvert : le menu vient de se fermer (clic à l'extérieur), il reste fermé.
+            if (Date.now() - importClosedAt.current < 300) return;
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            setImportMenu(importMenu ? null : { x: r.left, y: r.bottom + 4 });
+          }}
         />
+        {importMenu ? (
+          <PartMenu
+            x={importMenu.x}
+            y={importMenu.y}
+            label="Importer"
+            onClose={() => {
+              importClosedAt.current = Date.now();
+              setImportMenu(null);
+            }}
+            items={[
+              { icon: 'import', label: 'Composant d’une bibliothèque…', action: () => c.openComponents() },
+              { icon: 'import', label: `Projet ${APP_NAME}…`, action: () => void c.importProjectFile() },
+              ...(canStep ? [{ icon: 'import', label: 'Fichier STEP ou STL…', action: () => void c.importStep() }] : []),
+              ...(canBoard ? [{ icon: 'import', label: 'Carte KiCad (dossier du projet)…', action: () => void c.importKicadBoard() }] : []),
+            ]}
+          />
+        ) : null}
         <IconButton
           id="part-add"
           icon="plus"

@@ -21,8 +21,8 @@ test('importer un STL : une boîte exportée en STL revient en solide à six fac
   await page.getByRole('menuitem', { name: 'Nouveau projet' }).click();
   await page.getByRole('button', { name: 'Ne pas enregistrer' }).click();
   await expect.poll(() => appState(page, (s) => s.doc.parts[0].features.length)).toBe(0);
-  await openFileMenu(page);
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /Importer un fichier \(STEP, STL\)/ }).click()]);
+  await page.click('#part-import');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /Fichier STEP ou STL/ }).click()]);
   await chooser.setFiles('tests/output/e2e-boite.stl');
   const dialog = page.getByRole('dialog', { name: /Importer/ });
   await expect(dialog.getByText(/1 solide trouvé à partir de 12 triangles/)).toBeVisible();
