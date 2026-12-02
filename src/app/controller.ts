@@ -101,7 +101,7 @@ import { add3, cross3, dot3, normalize3, scale3, sub3, type Vec3 } from '../math
 import { projectableGeometry, type ProjectableGeometry } from './projection';
 import { externalParts } from '../features/sketch/definition';
 import { DISPLAY_STYLES, type DisplayStyle } from '../viewport/part-meshes';
-import { importProjectAsSubassembly } from '../io/import-subassembly';
+import { importProject, importProjectAsSubassembly } from '../io/import-subassembly';
 import { addSubassembly, addSubassemblyInstance, closedDocument, openSubassembly, removeSubassembly, renameSubassembly, subassemblyContains, subassemblyContent, subassemblyList, subassemblyUses } from '../domain/subassemblies';
 import { amsSlots, fabricationSettings, formatSeriesValue, newLaserMaterial, newPlate, printableParts, printLayout, selectedPlate, seriesMark, seriesValues, variantKey, type PrintLayout } from './fabrication';
 import { findPlanarFace, laserLayout, optimizedPlacements, type LaserLayout } from './laser';
@@ -5278,6 +5278,46 @@ export class AppController {
     this.toast('success', `« ${r.name} » est maintenant un sous-assemblage (${r.parts} pièce${r.parts > 1 ? 's' : ''} ajoutée${r.parts > 1 ? 's' : ''}) : insérez-le avec « Insérer ▾ ».`, r.warnings.length ? { detail: r.warnings.join('\n') } : {});
   }
 
+  /**
+   * Importe un autre projet `.vibecad` dans celui-ci (menu Fichier) : une pièce seule arrive comme
+   * une pièce ; plusieurs pièces forment un ensemble au nom du projet, posé dans l'assemblage.
+   */
+  async importProjectFile(): Promise<void> {
+    if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
+    const file = await pickFile(`${NATIVE_EXTENSION},application/json`);
+    if (!file) return;
+    // Projet tout neuf : sa pièce vide de départ laisse la place au projet importé.
+    let base = this.state.doc;
+    const lone = base.parts.length === 1 ? base.parts[0]! : null;
+    if (lone && lone.features.length === 0 && !base.assembly?.instances.length && !base.subassemblies?.length) base = { ...base, parts: [] };
+    const r = importProject(base, await file.text(), file.name);
+    if (!r.ok) return this.set({ dialog: { kind: 'problem', title: 'Import impossible', message: r.error, details: [] } });
+    const detail = r.warnings.length ? { detail: r.warnings.join('\n') } : {};
+    // Une pièce seule : posée d'office dans l'assemblage une fois calculée, là où elle a été dessinée.
+    if (r.kind === 'part') {
+      this.fitPending = true;
+      this.commit(r.doc, `Importer « ${r.name} »`, { activePartId: r.partId, selection: { kind: 'part', partId: r.partId } });
+      return this.toast('success', `« ${r.name} » ajouté au projet.`, detail);
+    }
+    // Ensemble : à l'origine dans un assemblage vide, sinon à droite de ce qui est déjà posé.
+    const first = !r.doc.assembly?.instances.length;
+    const placed = addSubassemblyInstance(r.doc, r.subassemblyId, first ? { x: 0, y: 0, z: 0 } : { x: this.freeAssemblyX(), y: 0, z: 0 });
+    const firstPart = r.doc.parts[r.doc.parts.length - r.parts]!.id;
+    this.fitPending = true;
+    this.commit(placed.doc, `Importer « ${r.name} »`, { activePartId: firstPart, selection: null });
+    this.toast('success', `« ${r.name} » importé comme ensemble (${r.parts} pièce${r.parts > 1 ? 's' : ''}).`, detail);
+  }
+
+  /** Abscisse libre à droite des pièces déjà posées dans l'assemblage ouvert. */
+  private freeAssemblyX(): number {
+    let x = 0;
+    for (const leaf of this.assemblyLeaves()) {
+      const bbox = this.state.display[leaf.partId]?.result.analysis?.bbox;
+      if (bbox) x = Math.max(x, leaf.matrix[12]! + bbox.max.x + 20);
+    }
+    return x;
+  }
+
   /** Insère un sous-assemblage comme un bloc rigide dans l'assemblage ouvert. */
   insertSubassembly(id: Id): void {
     const s = this.state;
@@ -5286,11 +5326,7 @@ export class AppController {
     const content = subassemblyContent(s.doc, id);
     if (!content?.instances.length) return this.explain('Ce sous-assemblage est vide : ouvrez-le et insérez-y des pièces d’abord.');
     // Posé à droite de ce qui est déjà inséré, en attendant une liaison.
-    let x = 0;
-    for (const leaf of this.assemblyLeaves()) {
-      const bbox = s.display[leaf.partId]?.result.analysis?.bbox;
-      if (bbox) x = Math.max(x, leaf.matrix[12]! + bbox.max.x + 20);
-    }
+    const x = this.freeAssemblyX();
     const first = !s.doc.assembly?.instances.length;
     const r = addSubassemblyInstance(s.doc, id, first ? { x: 0, y: 0, z: 0 } : { x, y: 0, z: 0 });
     const name = r.doc.assembly!.instances.find((i) => i.id === r.instanceId)!.name;
