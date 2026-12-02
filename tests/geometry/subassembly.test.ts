@@ -8,7 +8,7 @@ import { assemblyContents, closedDocument, openSubassembly, subassemblyContent, 
 import { RecomputeEngine } from '../../src/features/engine';
 import type { GeometryKernel, MeshData } from '../../src/geometry/kernel';
 import { parseNativeFile, serializeDocument } from '../../src/io/native-format';
-import { importProjectAsSubassembly } from '../../src/io/import-subassembly';
+import { importProject, importProjectAsSubassembly } from '../../src/io/import-subassembly';
 import { addSubassemblyInstance } from '../../src/domain/subassemblies';
 import { transformPoint4 } from '../../src/math/mat4';
 import { getKernel } from '../helpers/kernel';
@@ -204,9 +204,37 @@ describe('sous-assemblages', () => {
     expect(again.ok && again.doc.subassemblies).toEqual(withBlock.subassemblies);
   });
 
-  it('un projet sans assemblage ne peut pas devenir un sous-assemblage', () => {
+  it('un projet sans pièce modélisée ne s’importe pas', () => {
     const empty = createDocument('Vide');
-    const r = importProjectAsSubassembly(empty, serializeDocument(createDocument('Sans assemblage')), 'x.vibecad');
+    const r = importProjectAsSubassembly(empty, serializeDocument(createDocument('Sans pièce')), 'x.vibecad');
     expect(r.ok).toBe(false);
+  });
+
+  it('un projet sans assemblage s’importe : ses pièces forment un ensemble, à leur place de dessin', () => {
+    let src = createDocument('Support');
+    for (const name of ['Plaque', 'Équerre']) {
+      const a = addPart(src, name);
+      src = addFeature(a.doc, a.partId, makePrimitiveFeature(a.doc, findPart(a.doc, a.partId)!, 'box'));
+    }
+    const target = createDocument('Machine');
+    const r = importProject(target, serializeDocument(src), 'support.vibecad');
+    if (!r.ok || r.kind !== 'ensemble') throw new Error('ensemble attendu');
+    const sub = r.doc.subassemblies!.find((s) => s.id === r.subassemblyId)!;
+    expect(sub.name).toBe('Support');
+    expect(sub.instances).toHaveLength(2);
+    expect(sub.instances.every((i) => i.position.x === 0 && i.position.y === 0 && i.position.z === 0)).toBe(true);
+    expect(r.parts).toBe(2);
+    expect(parseNativeFile(serializeDocument(r.doc)).ok).toBe(true);
+  });
+
+  it('un projet d’une seule pièce s’importe comme une pièce', () => {
+    const a = addPart(createDocument('Entretoise'), 'Entretoise');
+    const src = addFeature(a.doc, a.partId, makePrimitiveFeature(a.doc, findPart(a.doc, a.partId)!, 'cylinder'));
+    const target = createDocument('Machine');
+    const r = importProject(target, serializeDocument(src), 'entretoise.vibecad');
+    if (!r.ok || r.kind !== 'part') throw new Error('pièce attendue');
+    expect(r.doc.parts).toHaveLength(target.parts.length + 1);
+    expect(r.doc.subassemblies ?? []).toHaveLength(0);
+    expect(findPart(r.doc, r.partId)!.features).toHaveLength(1);
   });
 });
