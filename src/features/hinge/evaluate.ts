@@ -6,7 +6,7 @@ import { cross3, dot3, normalize3, sub3, type Vec3 } from '../../math/vec';
 import type { ProfileRegion } from '../../sketch/profiles';
 import type { FeatureEvaluator } from '../evaluation';
 import { frameMatrix4, multiply4, translation4 } from '../../math/mat4';
-import { hingeConeSize, hingeCones, hingeDefinition, hingeLayout, hingeLength, hingeRelief } from './definition';
+import { hingeAxis, hingeConeSize, hingeCones, hingeDefinition, hingeLayout, hingeLength, hingeRelief } from './definition';
 
 function circleRegion(radius: number, tag: string): ProfileRegion {
   const area = Math.PI * radius * radius;
@@ -15,7 +15,7 @@ function circleRegion(radius: number, tag: string): ProfileRegion {
 
 /** Repère de l'axe : origine au début de l'arête, normale vers sa fin. */
 export function hingeFrame(feature: HingeFeature): Frame3D {
-  const a = feature.params.axis!;
+  const a = hingeAxis(feature.params)!;
   // canonicalFrame ramène l'origine au pied de l'origine du modèle : on la remet au début de l'arête.
   return { ...canonicalFrame(a.start, normalize3(sub3(a.end, a.start))), origin: a.start };
 }

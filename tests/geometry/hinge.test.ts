@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { addFeature, addPart, createDocument, findPart, makeHingeFeature, makePrimitiveFeature, replaceFeature } from '../../src/domain/document';
 import type { CadDocument, HingeFeature, PrimitiveFeature } from '../../src/domain/model';
 import { RecomputeEngine } from '../../src/features/engine';
-import { hingeLayout } from '../../src/features/hinge/definition';
+import { hingeAxis, hingeLayout, hingeReach } from '../../src/features/hinge/definition';
 import type { GeometryKernel, KernelShape } from '../../src/geometry/kernel';
 import { canonicalFrame } from '../../src/math/frame';
 import { identity4 } from '../../src/math/mat4';
@@ -214,8 +214,28 @@ describe('charnière', () => {
     }
   });
 
+  it('écart de l’axe à la plaque mesuré sur les faces, axe décalé à mi-épaisseur', () => {
+    let doc = createDocument();
+    const a = addPart(doc, 'Plaque');
+    doc = a.doc;
+    const f = makePrimitiveFeature(doc, findPart(doc, a.partId)!);
+    doc = addFeature(doc, a.partId, { ...f, params: { ...f.params, width: 22, depth: 40, height: 10, position: { x: 0, y: 0, z: 0 } } } as PrimitiveFeature);
+    const engine = new RecomputeEngine(kernel, { get: () => undefined });
+    const [res] = engine.evaluateDocument(doc).slice(-1);
+    const mesh = engine.meshOf(res!, { linearDeflection: 0.05, angularDeflection: 0.3 })!;
+    const edge = { start: { x: 25, y: 0, z: 10 }, end: { x: 25, y: 40, z: 10 } };
+    // Sur le dessus : l'arête du haut est à 3 mm.
+    const top = hingeReach(mesh, edge)!;
+    expect(top.gap).toBeCloseTo(3, 6);
+    // Décalé de −5 en Z : la face du bout est à 3 mm, droit devant (pas le coin, à 5,8 mm).
+    const mid = hingeReach(mesh, hingeAxis({ axis: edge, offset: { x: 0, y: 0, z: -5 } })!)!;
+    expect(mid.gap).toBeCloseTo(3, 6);
+    expect(mid.direction.x).toBeCloseTo(-1, 6);
+    expect(mid.direction.z).toBeCloseTo(0, 6);
+  });
+
   it('aller-retour du format natif, conforme au schéma', () => {
-    for (const doc of [boxWithLid(), boxWithLid({ pin: 'cones' })]) {
+    for (const doc of [boxWithLid(), boxWithLid({ pin: 'cones' }), boxWithLid({ offset: { x: 0, y: 1, z: -0.5 }, relief: 4 })]) {
     const text = serializeDocument(doc);
     const parsed = parseNativeFile(text);
     expect(parsed.ok && parsed.doc).toEqual(doc);

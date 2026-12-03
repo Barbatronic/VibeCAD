@@ -1471,6 +1471,8 @@ export interface HingeParams {
    * que rien n'est choisi.
    */
   axis?: { start: { x: number; y: number; z: number }; end: { x: number; y: number; z: number } };
+  /** Décalage de l'axe par rapport à l'arête cliquée (mm, repère de la pièce). Absent : aucun. */
+  offset?: { x: number; y: number; z: number };
   /** Nombre total de charnons (les deux pièces ensemble). */
   knuckles: number;
   /** Ø extérieur des charnons (mm). */

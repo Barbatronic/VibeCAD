@@ -52,6 +52,36 @@ export function HingePanel(props: FeaturePanelProps<HingeFeature>) {
           ? `Axe sur une arête de ${formatLength(hingeLength(p))}. Cliquez une autre arête droite dans la vue 3D pour déplacer la charnière.`
           : 'Cliquez dans la vue 3D l’arête droite où les deux pièces se rejoignent (par exemple le bord arrière du dessus d’une boîte, sous son couvercle).'}
       </p>
+      {p.axis ? (
+        <div class="field">
+          <span class="field-label">Décalage de l’axe par rapport à l’arête (mm)</span>
+          <div class="limits-row three">
+            {(['x', 'y', 'z'] as const).map((k) => {
+              const name = `offset${k.toUpperCase()}`;
+              return (
+                <LengthField
+                  key={k}
+                  id={`draft-hinge-offset-${k}`}
+                  label={k.toUpperCase()}
+                  value={draft.fields[name] ?? ''}
+                  error={draft.errors[name] ?? null}
+                  onInput={(text) => {
+                    const v = text.trim() === '' ? 0 : readNumber(text);
+                    if (v === null) return setField(name, text, { error: 'Le décalage doit être un nombre de millimètres.' });
+                    const offset = { ...(p.offset ?? { x: 0, y: 0, z: 0 }), [k]: v };
+                    const { offset: _drop, ...rest } = f.params;
+                    const zero = offset.x === 0 && offset.y === 0 && offset.z === 0;
+                    setField(name, text, { feature: { ...f, params: zero ? rest : { ...rest, offset } } });
+                  }}
+                  onEnter={props.confirm}
+                  onEscape={props.cancel}
+                />
+              );
+            })}
+          </div>
+          <span class="field-help">Par exemple Z = −5 : l’axe descend de 5 mm (à mi-épaisseur d’une plaque de 10).</span>
+        </div>
+      ) : null}
       <label class="field">
         <span class="field-label">Autre pièce de la charnière</span>
         <select

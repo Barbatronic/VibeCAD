@@ -72,7 +72,7 @@ import type { FeatureDraft, FieldUpdate } from '../features/panel-types';
 import { FEATURE_DEFINITIONS, featureDependencies } from '../features/registry';
 import { moveDefinition } from '../features/move/definition';
 import { servoTargetInSketch } from '../features/servo/definition';
-import { hingeReach } from '../features/hinge/definition';
+import { hingeAxis, hingeReach } from '../features/hinge/definition';
 import { pickFaceReference } from '../features/sketch/support';
 import type { GeometryClient } from '../geometry/client';
 import type { ExportPlacement, MeasureTarget, PartResult, VariantZone } from '../geometry/protocol';
@@ -2285,7 +2285,7 @@ export class AppController {
    */
   private hingeWithReach(f: HingeFeature, partId: Id): HingeFeature {
     const { reach: _r, partnerGap: _g, ...rest } = f.params;
-    const axis = f.params.axis;
+    const axis = hingeAxis(f.params);
     if (!axis) return { ...f, params: rest };
     const ignore = [f.id, ...(f.params.partner?.featureId ? [f.params.partner.featureId] : [])];
     const own = this.state.display[partId]?.mesh;
@@ -2362,16 +2362,21 @@ export class AppController {
     }
     const target = partner ? findPart(doc, partner.partId) : undefined;
     if (!partner || !target) return doc;
-    const { partner: _p, side, axis, reach, partnerGap, relief: _relief, ...shared } = hinge.params;
+    const { partner: _p, side, axis, offset, reach, partnerGap, relief: _relief, ...shared } = hinge.params;
     const twin = twinOf(partner);
+    // Arête et décalage, dans le repère de la partenaire.
+    const toB = invertRigid4(this.placementInActive(partner.partId));
     const axisB = axis ? this.axisIn(partner.partId, axis) : undefined;
+    const offsetB = offset ? transformDirection4(toB, offset) : undefined;
     const bMesh = this.state.display[partner.partId]?.mesh;
-    const reachB = axisB && bMesh ? hingeReach(bMesh, axisB, [hinge.id, ...(twin ? [twin.id] : [])]) : null;
+    const effectiveB = hingeAxis({ ...(axisB ? { axis: axisB } : {}), ...(offsetB ? { offset: offsetB } : {}) });
+    const reachB = effectiveB && bMesh ? hingeReach(bMesh, effectiveB, [hinge.id, ...(twin ? [twin.id] : [])]) : null;
     const params: HingeFeature['params'] = {
       ...shared,
       side: side === 'odd' ? 'even' : 'odd',
       partner: { partId, featureId: hinge.id },
       ...(axisB ? { axis: axisB } : {}),
+      ...(offsetB ? { offset: offsetB } : {}),
       ...(reachB && reachB.gap > 0.05 ? { reach: reachB } : {}),
       ...(reach ? { partnerGap: reach.gap } : {}),
       // Le dégagement dépend des pattes de l'autre pièce : chacune garde le sien.
@@ -2387,8 +2392,9 @@ export class AppController {
       doc = replaceFeature(doc, { ...hinge, params: { ...hinge.params, partner: { partId: partner.partId, featureId: created.id } } });
       twinId = created.id;
     }
-    if (!axis || !axisB) return doc;
-    return this.syncHingeJoint(doc, { partId, featureId: hinge.id, axis }, { partId: partner.partId, featureId: twinId, axis: axisB });
+    const effectiveA = hingeAxis(hinge.params);
+    if (!effectiveA || !effectiveB) return doc;
+    return this.syncHingeJoint(doc, { partId, featureId: hinge.id, axis: effectiveA }, { partId: partner.partId, featureId: twinId, axis: effectiveB });
   }
 
   /** Liaisons posées par les étapes « Charnière » données (repères `axis` qui les citent). */
@@ -2590,7 +2596,9 @@ export class AppController {
   updateDraft(change: (feature: Feature) => Feature): void {
     const mode = this.state.mode;
     if (mode.kind !== 'feature') return;
-    this.set({ mode: { kind: 'feature', draft: { ...mode.draft, feature: change(mode.draft.feature) } } });
+    let feature = change(mode.draft.feature);
+    if (feature.type === 'hinge') feature = this.hingeWithReach(feature, mode.draft.partId);
+    this.set({ mode: { kind: 'feature', draft: { ...mode.draft, feature } } });
     void this.previewDraft();
   }
 
@@ -2610,7 +2618,9 @@ export class AppController {
     const { [name]: _old, ...others } = result.feature.expressions ?? {};
     const expressions = expressionNames(text).length > 0 ? { ...others, [name]: text.trim() } : others;
     const { expressions: _e, ...bare } = result.feature;
-    const feature = (Object.keys(expressions).length ? { ...bare, expressions } : bare) as Feature;
+    let feature = (Object.keys(expressions).length ? { ...bare, expressions } : bare) as Feature;
+    // Charnière : l'écart de l'axe aux pièces suit l'axe, son décalage et la pièce partenaire.
+    if (feature.type === 'hinge') feature = this.hingeWithReach(feature, mode.draft.partId);
     this.set({ mode: { kind: 'feature', draft: { ...mode.draft, feature, fields, errors } } });
     void this.previewDraft();
   }

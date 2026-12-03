@@ -4,6 +4,15 @@ import { formatLength, formatNumber } from '../../domain/units';
 import type { MeshData } from '../../geometry/kernel';
 import type { FeatureDefinition, ParamIssue } from '../definition';
 
+/** Axe de la charnière : l'arête cliquée, décalée de `offset`. */
+export function hingeAxis(p: Pick<HingeParams, 'axis' | 'offset'>): HingeParams['axis'] {
+  const a = p.axis;
+  const o = p.offset;
+  if (!a || !o) return a;
+  const move = (q: { x: number; y: number; z: number }) => ({ x: q.x + o.x, y: q.y + o.y, z: q.z + o.z });
+  return { start: move(a.start), end: move(a.end) };
+}
+
 /** Longueur de l'axe (mm). */
 export function hingeLength(p: Pick<HingeParams, 'axis'>): number {
   const a = p.axis;
@@ -12,33 +21,68 @@ export function hingeLength(p: Pick<HingeParams, 'axis'>): number {
 
 type P3 = { x: number; y: number; z: number };
 
+/** Point du triangle (a, b, c) le plus proche de p (Ericson, « Real-Time Collision Detection »). */
+function closestOnTriangle(p: P3, a: P3, b: P3, c: P3): P3 {
+  const sub = (u: P3, v: P3) => ({ x: u.x - v.x, y: u.y - v.y, z: u.z - v.z });
+  const dot = (u: P3, v: P3) => u.x * v.x + u.y * v.y + u.z * v.z;
+  const at = (o: P3, u: P3, t: number) => ({ x: o.x + u.x * t, y: o.y + u.y * t, z: o.z + u.z * t });
+  const ab = sub(b, a);
+  const ac = sub(c, a);
+  const ap = sub(p, a);
+  const d1 = dot(ab, ap);
+  const d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return a;
+  const bp = sub(p, b);
+  const d3 = dot(ab, bp);
+  const d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return b;
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return at(a, ab, d1 / (d1 - d3));
+  const cp = sub(p, c);
+  const d5 = dot(ab, cp);
+  const d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return c;
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return at(a, ac, d2 / (d2 - d6));
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return at(b, sub(c, b), (d4 - d3) / (d4 - d3 + (d5 - d6)));
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  return { x: a.x + ab.x * v + ac.x * w, y: a.y + ab.y * v + ac.y * w, z: a.z + ab.z * v + ac.z * w };
+}
+
 /**
  * Distance de l'axe à la matière d'une pièce (son maillage, dans son repère) et direction vers le
- * point le plus proche, perpendiculairement à l'axe, entre ses deux bouts. Les faces créées par
- * les étapes `ignore` (charnières déjà posées) ne comptent pas. Null si la pièce est vide.
+ * point le plus proche, perpendiculairement à l'axe : mesurée sur les faces, en quelques points le
+ * long de l'axe. Les faces créées par les étapes `ignore` (charnières déjà posées) ne comptent pas.
+ * Null si la pièce est vide.
  */
 export function hingeReach(mesh: MeshData, axis: { start: P3; end: P3 }, ignore: readonly string[] = []): { gap: number; direction: P3 } | null {
   const d = { x: axis.end.x - axis.start.x, y: axis.end.y - axis.start.y, z: axis.end.z - axis.start.z };
   const length = Math.hypot(d.x, d.y, d.z);
   if (length < 1e-9) return null;
   const k = { x: d.x / length, y: d.y / length, z: d.z / length };
-  const used = new Set<number>();
+  const samples = [0.02, 0.25, 0.5, 0.75, 0.98].map((t) => ({ x: axis.start.x + d.x * t, y: axis.start.y + d.y * t, z: axis.start.z + d.z * t }));
+  const vertex = (i: number): P3 => ({ x: mesh.positions[i * 3]!, y: mesh.positions[i * 3 + 1]!, z: mesh.positions[i * 3 + 2]! });
+  let best: { gap: number; direction: P3 } | null = null;
   for (const f of mesh.faces) {
     if (f.tags.length > 0 && f.tags.every((t) => ignore.includes(t.featureId))) continue;
-    for (let i = f.start; i < f.start + f.count; i++) used.add(mesh.indices[i]!);
-  }
-  let best: { gap: number; direction: P3 } | null = null;
-  // Sommets entre les deux bouts de l'axe d'abord ; sinon tous (pièce plus courte que l'axe).
-  for (const strict of [true, false]) {
-    for (const i of used) {
-      const p = { x: mesh.positions[i * 3]! - axis.start.x, y: mesh.positions[i * 3 + 1]! - axis.start.y, z: mesh.positions[i * 3 + 2]! - axis.start.z };
-      const t = p.x * k.x + p.y * k.y + p.z * k.z;
-      if (strict && (t < -1e-6 || t > length + 1e-6)) continue;
-      const r = { x: p.x - t * k.x, y: p.y - t * k.y, z: p.z - t * k.z };
-      const gap = Math.hypot(r.x, r.y, r.z);
-      if (!best || gap < best.gap - 1e-9) best = { gap, direction: gap > 1e-9 ? { x: r.x / gap, y: r.y / gap, z: r.z / gap } : { x: 0, y: 0, z: 0 } };
+    for (let i = f.start; i + 2 < f.start + f.count; i += 3) {
+      const a = vertex(mesh.indices[i]!);
+      const b = vertex(mesh.indices[i + 1]!);
+      const c = vertex(mesh.indices[i + 2]!);
+      for (const s of samples) {
+        const q = closestOnTriangle(s, a, b, c);
+        const v = { x: q.x - s.x, y: q.y - s.y, z: q.z - s.z };
+        // Seulement la composante perpendiculaire à l'axe : la patte part droit vers la pièce.
+        const t = v.x * k.x + v.y * k.y + v.z * k.z;
+        const r = { x: v.x - t * k.x, y: v.y - t * k.y, z: v.z - t * k.z };
+        const gap = Math.hypot(r.x, r.y, r.z);
+        if (Math.abs(t) > 1e-6 && gap > 1e-6) continue;
+        if (!best || gap < best.gap - 1e-9) best = { gap, direction: gap > 1e-9 ? { x: r.x / gap, y: r.y / gap, z: r.z / gap } : { x: 0, y: 0, z: 0 } };
+      }
     }
-    if (best) break;
   }
   return best;
 }
@@ -155,7 +199,7 @@ export const hingeDefinition: FeatureDefinition<HingeFeature> = {
     initialFields: (feature) => {
       const t = (v: number) => String(v).replace('.', ',');
       const p = feature.params;
-      return { knuckles: String(p.knuckles), diameter: t(p.diameter), clearance: t(p.clearance), pinDiameter: t(p.pinDiameter), relief: p.relief !== undefined ? t(p.relief) : '' };
+      return { knuckles: String(p.knuckles), diameter: t(p.diameter), clearance: t(p.clearance), pinDiameter: t(p.pinDiameter), relief: p.relief !== undefined ? t(p.relief) : '', offsetX: t(p.offset?.x ?? 0), offsetY: t(p.offset?.y ?? 0), offsetZ: t(p.offset?.z ?? 0) };
     },
   },
 };

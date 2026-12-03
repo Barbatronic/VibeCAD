@@ -1152,6 +1152,7 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
             : {}),
           ...(p.partnerGap !== undefined ? { partnerGap: num(v, p, 'partnerGap', pp, { min: 0 }) } : {}),
           ...(p.relief !== undefined ? { relief: num(v, p, 'relief', pp, { min: 0 }) } : {}),
+          ...(p.offset !== undefined ? { offset: point(p, 'offset', pp) } : {}),
           ...(axis ? { axis: { start: point(axis, 'start', `${pp}.axis`), end: point(axis, 'end', `${pp}.axis`) } } : {}),
           ...(partner
             ? { partner: { partId: str(v, partner, 'partId', `${pp}.partner`), ...(partner.featureId !== undefined ? { featureId: str(v, partner, 'featureId', `${pp}.partner`) } : {}) } }
