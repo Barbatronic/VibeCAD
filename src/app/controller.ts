@@ -63,7 +63,7 @@ import {
   wrapEnsemble,
 } from '../domain/ensembles';
 import { addFolder, folderList, removeFolder, renameFolder, setFolderVisible, setPartFolder } from '../domain/folders';
-import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, HingeFeature, Part, PartComponent } from '../domain/model';
+import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, HingeFeature, LcsRef, Part, PartComponent } from '../domain/model';
 import { ASSEMBLY_STUDY } from '../domain/model';
 import { expressionNames, formatArea, formatLength, formatNumber, formatVolume, PARAMETER_NAME, setParameterScope } from '../domain/units';
 import { applyParameters, parameterUses, renameParameterUses, resolveParameters } from '../features/parameters';
@@ -98,7 +98,7 @@ import type { TutorialId } from '../tutorials';
 import { applyUpdate } from './offline';
 import { eulerXYZ, invertRigid4, multiply4, rotationX4, rotationY4, rotationZ4, transformDirection4, transformPoint4, translation4, type Mat4 } from '../math/mat4';
 import { assemblyStepTree, clampToLimits, couplingPhase, endPart, flattenAssembly, instanceMatrix, isSphereLcs, type PlacedLeaf, type SolveOptions, JOINT_ISSUE_MESSAGES, jointFreedoms, lcsFromPick, rayAxisParam, rayPlane, solveAssembly, type AssemblyPlacement } from './assembly';
-import { add3, cross3, dot3, normalize3, scale3, sub3, type Vec3 } from '../math/vec';
+import { add3, cross3, dot3, length3, normalize3, scale3, sub3, type Vec3 } from '../math/vec';
 import { projectableGeometry, type ProjectableGeometry } from './projection';
 import { externalParts } from '../features/sketch/definition';
 import { DISPLAY_STYLES, type DisplayStyle } from '../viewport/part-meshes';
@@ -2289,16 +2289,92 @@ export class AppController {
     };
     // Ancienne partenaire abandonnée : son étape liée à celle-ci disparaît.
     const oldTwin = old && old.partId !== partner?.partId ? twinOf(old) : undefined;
-    if (oldTwin && oldTwin.params.partner?.featureId === hinge.id) doc = removeFeaturesCascade(doc, old!.partId, [oldTwin.id], featureDependencies).doc;
+    if (oldTwin && oldTwin.params.partner?.featureId === hinge.id) {
+      doc = removeFeaturesCascade(doc, old!.partId, [oldTwin.id], featureDependencies).doc;
+      doc = this.removeHingeJoints(doc, [hinge.id, oldTwin.id]);
+    }
     const target = partner ? findPart(doc, partner.partId) : undefined;
     if (!partner || !target) return doc;
     const { partner: _p, side, ...shared } = hinge.params;
     const params: HingeFeature['params'] = { ...shared, side: side === 'odd' ? 'even' : 'odd', partner: { partId, featureId: hinge.id } };
     const twin = twinOf(partner);
-    if (twin) return replaceFeature(doc, { ...twin, params });
-    const created = makeHingeFeature(doc, target, params);
-    doc = addFeature(doc, target.id, created);
-    return replaceFeature(doc, { ...hinge, params: { ...hinge.params, partner: { partId: partner.partId, featureId: created.id } } });
+    let twinId: Id;
+    if (twin) {
+      doc = replaceFeature(doc, { ...twin, params });
+      twinId = twin.id;
+    } else {
+      const created = makeHingeFeature(doc, target, params);
+      doc = addFeature(doc, target.id, created);
+      doc = replaceFeature(doc, { ...hinge, params: { ...hinge.params, partner: { partId: partner.partId, featureId: created.id } } });
+      twinId = created.id;
+    }
+    return this.syncHingeJoint(doc, { partId, featureId: hinge.id }, { partId: partner.partId, featureId: twinId }, hinge.params.axis);
+  }
+
+  /** Liaisons posées par les étapes « Charnière » données (repères `axis` qui les citent). */
+  private hingeJoints(doc: CadDocument, featureIds: readonly Id[]): AssemblyJoint[] {
+    const cites = (end: JointEnd) => end.lcs.kind === 'axis' && !!end.lcs.featureId && featureIds.includes(end.lcs.featureId);
+    return (doc.assembly?.joints ?? []).filter((j) => cites(j.base) || cites(j.moving));
+  }
+
+  private removeHingeJoints(doc: CadDocument, featureIds: readonly Id[]): CadDocument {
+    for (const j of this.hingeJoints(doc, featureIds)) doc = removeJoint(doc, j.id);
+    return doc;
+  }
+
+  /**
+   * Pivot de la charnière dans l'assemblage : les deux pièces y sont insérées à leur place de dessin
+   * si elles n'y sont pas, puis reliées par un pivot autour de l'axe (repères identiques, angle 0 :
+   * fermée). Le sens d'ouverture éloigne la pièce mobile de l'autre ; on l'ouvre jusqu'à 180°.
+   * Charnière déjà reliée : son pivot suit l'axe, son angle est gardé.
+   */
+  private syncHingeJoint(doc: CadDocument, a: { partId: Id; featureId: Id }, b: { partId: Id; featureId: Id }, axis: HingeFeature['params']['axis']): CadDocument {
+    if (!axis) return doc;
+    const direction = sub3(axis.end, axis.start);
+    if (length3(direction) < 1e-9) return doc;
+    const lcs = (featureId: Id): LcsRef => ({ kind: 'axis', origin: axis.start, direction, featureId });
+    // Sens d'ouverture : un petit quart de tour qui éloigne le centre de la pièce mobile de celui de l'autre.
+    const center = (partId: Id) => {
+      const box = this.state.display[partId]?.result?.analysis?.bbox;
+      return box ? scale3({ x: box.min.x + box.max.x, y: box.min.y + box.max.y, z: box.min.z + box.max.z }, 0.5) : null;
+    };
+    const opening = (moving: Id, base: Id): [number, number] => {
+      const cm = center(moving);
+      const cb = center(base);
+      if (!cm || !cb) return [-180, 180];
+      const k = normalize3(direction);
+      const v = sub3(cm, axis.start);
+      const t = Math.PI / 6;
+      // Rotation de Rodrigues de v autour de k.
+      const turned = add3(add3(scale3(v, Math.cos(t)), scale3(cross3(k, v), Math.sin(t))), scale3(k, dot3(k, v) * (1 - Math.cos(t))));
+      return length3(sub3(add3(axis.start, turned), cb)) >= length3(sub3(cm, cb)) ? [0, 180] : [-180, 0];
+    };
+    const existing = this.hingeJoints(doc, [a.featureId, b.featureId])[0];
+    if (existing) {
+      const instanceOf = (id: Id) => doc.assembly?.instances.find((i) => i.id === id)?.partId;
+      const movingPart = instanceOf(existing.moving.instanceId) ?? b.partId;
+      const baseFeature = movingPart === a.partId ? b.featureId : a.featureId;
+      const movingFeature = movingPart === a.partId ? a.featureId : b.featureId;
+      return updateJoint(doc, existing.id, (j) => ({
+        ...j,
+        base: { ...j.base, lcs: lcs(baseFeature) },
+        moving: { ...j.moving, lcs: lcs(movingFeature) },
+        angleLimits: opening(movingPart, movingPart === a.partId ? b.partId : a.partId),
+      }));
+    }
+    const instanceFor = (partId: Id): Id => {
+      const found = doc.assembly?.instances.find((i) => i.partId === partId && !i.subassemblyId);
+      if (found) return found.id;
+      const added = addInstance(doc, partId, { x: 0, y: 0, z: 0 });
+      doc = added.doc;
+      return added.instanceId;
+    };
+    // La pièce où la charnière a été créée tient l'autre (la boîte tient son couvercle).
+    const base = instanceFor(a.partId);
+    const moving = instanceFor(b.partId);
+    const added = addJoint(doc, { kind: 'revolute', base: { instanceId: base, lcs: lcs(a.featureId) }, moving: { instanceId: moving, lcs: lcs(b.featureId) }, flip: true, angle: 0, offset: 0, angleLimits: opening(b.partId, a.partId) });
+    const name = `Charnière ${findPart(added.doc, a.partId)?.name ?? ''} – ${findPart(added.doc, b.partId)?.name ?? ''}`.trim();
+    return updateJoint(added.doc, added.jointId, (j) => ({ ...j, name }));
   }
 
   /** Clic dans la vue pendant l'édition d'une répétition : l'arête cliquée devient la direction ou l'axe. */

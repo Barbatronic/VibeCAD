@@ -358,7 +358,12 @@ export type LcsRef =
   /** Sommet d'une face plane : point commun à deux de ses arêtes, axe Z = normale de la face. */
   | { kind: 'vertex'; face: FaceRef; edges: [EdgeRef, EdgeRef] }
   /** Point seul d'une esquisse de la pièce (outil Point), axe Z = normale de l'esquisse. */
-  | { kind: 'point'; sketchId: Id; pointId: string };
+  | { kind: 'point'; sketchId: Id; pointId: string }
+  /**
+   * Axe donné par ses coordonnées dans la pièce : origine et direction (axe Z). Posé par une
+   * charnière (`featureId`, son étape « Charnière »), qui le met à jour quand on la modifie.
+   */
+  | { kind: 'axis'; origin: { x: number; y: number; z: number }; direction: { x: number; y: number; z: number }; featureId?: Id };
 
 /**
  * Pièce insérée dans l'assemblage (une même pièce peut être insérée plusieurs fois), ou

@@ -698,7 +698,14 @@ function readEdgeRef(v: Validator, x: unknown, path: string): EdgeRef {
 
 function readLcs(v: Validator, x: unknown, path: string): LcsRef {
   const o = obj(v, x, path) ?? {};
-  const kind = oneOf(v, o, 'kind', path, ['face', 'circle', 'edge', 'vertex', 'point'] as const);
+  const kind = oneOf(v, o, 'kind', path, ['face', 'circle', 'edge', 'vertex', 'point', 'axis'] as const);
+  if (kind === 'axis') {
+    const vec = (key: string) => {
+      const q = obj(v, o[key], `${path}.${key}`) ?? {};
+      return { x: num(v, q, 'x', `${path}.${key}`), y: num(v, q, 'y', `${path}.${key}`), z: num(v, q, 'z', `${path}.${key}`) };
+    };
+    return { kind, origin: vec('origin'), direction: vec('direction'), ...(o.featureId !== undefined ? { featureId: str(v, o, 'featureId', path) } : {}) };
+  }
   if (kind === 'point') return { kind, sketchId: str(v, o, 'sketchId', path), pointId: str(v, o, 'pointId', path) };
   if (kind === 'face') return { kind, face: readFaceRef(v, o.face, `${path}.face`) };
   if (kind === 'vertex') {

@@ -7,6 +7,8 @@ import { RecomputeEngine } from '../../src/features/engine';
 import { hingeLayout } from '../../src/features/hinge/definition';
 import type { GeometryKernel, KernelShape } from '../../src/geometry/kernel';
 import { canonicalFrame } from '../../src/math/frame';
+import { identity4 } from '../../src/math/mat4';
+import { jointMatrix, lcsFrame } from '../../src/app/assembly';
 import { parseNativeFile, serializeDocument } from '../../src/io/native-format';
 import { getKernel } from '../helpers/kernel';
 
@@ -115,6 +117,27 @@ describe('charnière', () => {
     // quart de cylindre retiré de la boîte.
     const quarter = (Math.PI * 9) / 4;
     expect(box!.analysis!.volume).toBeCloseTo(40 * 30 * 20 + 3 * quarter * 3 * 8 - 2 * quarter * 8, 3);
+  });
+
+  it('pivot de l’assemblage sur l’axe de la charnière : angle négatif, le couvercle s’ouvre sans rien toucher', () => {
+    const [box, lid] = evaluate(boxWithLid());
+    const lcs = { kind: 'axis' as const, origin: { x: -20, y: 15, z: 20 }, direction: { x: 40, y: 0, z: 0 } };
+    const frame = lcsFrame(null as never, lcs)!; // un axe donné n'a pas besoin du maillage
+    expect(frame.origin).toEqual({ x: -20, y: 15, z: 20 });
+    const placed = (angle: number) => kernel.transformed(lid!.shape!, jointMatrix({ kind: 'revolute', angle, offset: 0, flip: true }, identity4(), frame, frame));
+    for (const [angle, touches] of [
+      [0, false],
+      [-90, false],
+      [-180, false],
+      [90, true],
+    ] as const) {
+      const turned = placed(angle);
+      try {
+        expect(overlap(box!.shape!, turned) > 1, `angle ${angle}`).toBe(touches);
+      } finally {
+        kernel.dispose(turned);
+      }
+    }
   });
 
   it('aller-retour du format natif, conforme au schéma', () => {

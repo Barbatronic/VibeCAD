@@ -3869,7 +3869,7 @@
       "required": [
         "kind"
       ],
-      "description": "Repère local : centre de face (face), centre de cercle (circle), milieu d'arête droite (edge) ou sommet d'une face plane (vertex : la face et deux de ses arêtes). Ou point seul d'une esquisse de la pièce (point : sketchId et pointId ; axe Z = normale de l'esquisse).",
+      "description": "Repère local : centre de face (face), centre de cercle (circle), milieu d'arête droite (edge) ou sommet d'une face plane (vertex : la face et deux de ses arêtes). Ou point seul d'une esquisse de la pièce (point : sketchId et pointId ; axe Z = normale de l'esquisse). Ou axe donné par ses coordonnées dans la pièce (axis : origin et direction, axe Z ; featureId : l'étape « Charnière » qui l'a posé et le tient à jour).",
       "properties": {
         "kind": {
           "enum": [
@@ -3877,7 +3877,8 @@
             "circle",
             "edge",
             "vertex",
-            "point"
+            "point",
+            "axis"
           ]
         },
         "face": {
@@ -3899,6 +3900,47 @@
         },
         "pointId": {
           "type": "string"
+        },
+        "origin": {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "z": {
+              "type": "number"
+            }
+          }
+        },
+        "direction": {
+          "type": "object",
+          "required": [
+            "x",
+            "y",
+            "z"
+          ],
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "z": {
+              "type": "number"
+            }
+          }
+        },
+        "featureId": {
+          "$ref": "#/$defs/id"
         }
       }
     },

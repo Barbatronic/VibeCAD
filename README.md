@@ -125,7 +125,9 @@ le projet avec son historique (esquisses cotées, étapes Part Design, paramètr
   couvercle par exemple. On clique l'arête droite où elles se rejoignent et on choisit l'autre
   pièce : les charnons se partagent en alternance entre les deux, avec du jeu (0,4 mm par défaut)
   et un trou pour l'axe (Ø 2 pour du filament de 1,75 mm, Ø 3,2 pour une vis M3). Chaque pièce a
-  son étape « Charnière » ; modifier l'une met l'autre à jour.
+  son étape « Charnière » ; modifier l'une met l'autre à jour. Les deux pièces sont aussi reliées
+  dans l'Assemblage par un **pivot** sur l'axe de la charnière, qui s'ouvre jusqu'à 180° du côté où
+  le couvercle s'éloigne de la boîte.
 - **Répétition** d'une extrusion, d'une poche (un trou…) ou d'une révolution : en ligne, en
   grille (deux directions) ou en cercle, le long d'un axe X / Y / Z ou d'une arête cliquée (bord
   droit, ou bord d'un trou pour tourner autour de son axe), avec aperçu. Plusieurs étapes peuvent

@@ -60,6 +60,7 @@ const samePoint = (a: Vec3, b: Vec3) => length3(sub3(a, b)) <= 1e-6 * Math.max(1
 export type PartSketches = readonly { featureId: Id; frame: Frame3D | null; solved: SketchParams }[];
 
 export function lcsFrame(mesh: MeshData, ref: LcsRef, sketches: PartSketches = []): Frame3D | null {
+  if (ref.kind === 'axis') return length3(ref.direction) > 1e-9 ? frameFromAxis(ref.origin, ref.direction) : null;
   if (ref.kind === 'point') {
     const sk = sketches.find((s) => s.featureId === ref.sketchId);
     const p = sk?.solved.entities.find((e) => e.id === ref.pointId);
