@@ -37,7 +37,8 @@ export function hingeShapes(kernel: GeometryKernel, feature: HingeFeature, bbox?
     // Retourné (rotation d'un demi-tour autour de X) quand la pointe va vers le début de l'axe.
     const turn = towards === 1 ? translation4({ x: 0, y: 0, z: 0 }) : [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1];
     try {
-      return kernel.transformed(solid, multiply4(frameMatrix4(frame), multiply4(translation4({ x: 0, y: 0, z: at }), turn)));
+      // `keep` : les faces gardent l'étiquette de la charnière (sinon la mesure de l'écart les prend pour la pièce).
+      return kernel.transformed(solid, multiply4(frameMatrix4(frame), multiply4(translation4({ x: 0, y: 0, z: at }), turn)), { keep: true });
     } finally {
       kernel.dispose(solid);
     }

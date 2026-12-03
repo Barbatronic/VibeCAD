@@ -5,7 +5,7 @@ import { LengthField, Segmented } from '../../ui/components/controls';
 import { PreviewStatus, withParams } from '../../ui/components/feature-fields';
 import { useAppState } from '../../ui/context';
 import type { FeaturePanelProps } from '../panel-types';
-import { hingeAutoRelief, hingeIssues, hingeLength } from './definition';
+import { hingeIssues, hingeLength, hingeSweptRelief } from './definition';
 
 type NumericField = 'knuckles' | 'diameter' | 'clearance' | 'pinDiameter';
 
@@ -119,7 +119,7 @@ export function HingePanel(props: FeaturePanelProps<HingeFeature>) {
           unit="mm"
           step={0.5}
           min={p.diameter / 2 + p.clearance}
-          help={`Vide : ${formatLength(hingeAutoRelief(p))}, la place que balaient les pattes de l’autre pièce sur un tour complet. Le minimum, ${formatLength(p.diameter / 2 + p.clearance)}, laisse juste passer ses charnons : vérifiez alors le mouvement (onglet Assemblage, Collisions).`}
+          help={`Vide : le minimum, ${formatLength(p.diameter / 2 + p.clearance)}, qui laisse juste passer ses charnons. Pour un repli complet, ses pattes balaient ${formatLength(hingeSweptRelief(p))} : vérifiez le mouvement (onglet Assemblage, Collisions).`}
           onInput={(text) => {
             if (text.trim() === '') {
               const { relief: _drop, ...rest } = f.params;

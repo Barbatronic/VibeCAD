@@ -204,6 +204,11 @@ export class AppController {
   private newSketch: SketchFeature | null = null;
   /** Derniers repères connus des esquisses (édition d'une esquisse bloquée). */
   private readonly lastFrames = new Map<Id, Frame3D>();
+  /**
+   * Pièces telles qu'elles sont juste avant leur étape « Charnière » (réédition) : l'écart de l'axe
+   * se mesure sans les charnons ni les creux déjà posés. Clé : pièce ; `features` : liste mesurée.
+   */
+  private readonly hingeBases = new Map<Id, { featureId: Id; features: unknown; mesh: MeshData | null }>();
 
   constructor(
     readonly store: Store<AppState>,
@@ -1593,6 +1598,7 @@ export class AppController {
     if (def.tool) {
       // Un champ lié à un paramètre se rouvre avec son équation.
       this.openDraft({ partId: part.id, isNew: false, feature, fields: { ...def.tool.initialFields(feature), ...(feature.expressions ?? {}) }, errors: {} });
+      if (feature.type === 'hinge') void this.loadHingeBases(feature, part.id);
       return;
     }
     this.toast('info', 'Un solide importé n’a pas de paramètres modifiables : sa forme vient du fichier STEP.');
@@ -2288,12 +2294,48 @@ export class AppController {
     const axis = hingeAxis(f.params);
     if (!axis) return { ...f, params: rest };
     const ignore = [f.id, ...(f.params.partner?.featureId ? [f.params.partner.featureId] : [])];
-    const own = this.state.display[partId]?.mesh;
-    const reach = own ? hingeReach(own, axis, ignore) : null;
+    const own = this.hingeBaseMesh(partId, f.id);
     const pid = f.params.partner?.partId;
-    const other = pid ? this.state.display[pid]?.mesh : undefined;
-    const partnerGap = pid && other ? hingeReach(other, this.axisIn(pid, axis), ignore)?.gap : undefined;
+    const other = pid ? this.hingeBaseMesh(pid, f.params.partner?.featureId) : undefined;
+    // Pièce pas encore mesurée sans sa charnière (réédition, en attendant le calcul) : on garde l'écart connu.
+    const reach = own === 'pending' ? (f.params.reach ?? null) : own ? hingeReach(own, axis, ignore) : null;
+    const partnerGap = other === 'pending' ? f.params.partnerGap : pid && other ? hingeReach(other, this.axisIn(pid, axis), ignore)?.gap : undefined;
     return { ...f, params: { ...rest, ...(reach && reach.gap > 0.05 ? { reach } : {}), ...(partnerGap !== undefined && partnerGap > 0.05 ? { partnerGap } : {}) } };
+  }
+
+  /**
+   * La pièce à mesurer pour une charnière : sans l'étape `featureId` si elle y est déjà (celle mise
+   * de côté par `loadHingeBases`, ou 'pending' en attendant), sinon la pièce affichée.
+   */
+  private hingeBaseMesh(partId: Id, featureId: Id | undefined): MeshData | null | undefined | 'pending' {
+    const part = findPart(this.state.doc, partId);
+    if (!part || !featureId || !part.features.some((x) => x.id === featureId)) return this.state.display[partId]?.mesh;
+    const base = this.hingeBases.get(partId);
+    if (base && base.featureId === featureId && base.features === part.features) return base.mesh;
+    return 'pending';
+  }
+
+  /** Réédition d'une charnière : demande au calcul ses deux pièces sans elle, puis remesure les écarts. */
+  private async loadHingeBases(feature: HingeFeature, partId: Id): Promise<void> {
+    const doc = this.state.doc;
+    const wanted: [Id, Id][] = [[partId, feature.id]];
+    if (feature.params.partner?.featureId) wanted.push([feature.params.partner.partId, feature.params.partner.featureId]);
+    await Promise.all(
+      wanted.map(async ([pid, fid]) => {
+        const part = findPart(doc, pid);
+        if (!part || !part.features.some((x) => x.id === fid)) return;
+        try {
+          const r = await this.deps.client.meshBefore(doc, pid, fid);
+          this.hingeBases.set(pid, { featureId: fid, features: part.features, mesh: r.mesh });
+        } catch {
+          // Sans elle, la mesure reprend la pièce affichée à la prochaine saisie.
+        }
+      }),
+    );
+    const mode = this.state.mode;
+    if (mode.kind !== 'feature' || mode.draft.feature.id !== feature.id || mode.draft.feature.type !== 'hinge') return;
+    this.set({ mode: { kind: 'feature', draft: { ...mode.draft, feature: this.hingeWithReach(mode.draft.feature, mode.draft.partId) } } });
+    void this.previewDraft();
   }
 
   /**
@@ -2368,9 +2410,9 @@ export class AppController {
     const toB = invertRigid4(this.placementInActive(partner.partId));
     const axisB = axis ? this.axisIn(partner.partId, axis) : undefined;
     const offsetB = offset ? transformDirection4(toB, offset) : undefined;
-    const bMesh = this.state.display[partner.partId]?.mesh;
+    const bMesh = this.hingeBaseMesh(partner.partId, twin?.id);
     const effectiveB = hingeAxis({ ...(axisB ? { axis: axisB } : {}), ...(offsetB ? { offset: offsetB } : {}) });
-    const reachB = effectiveB && bMesh ? hingeReach(bMesh, effectiveB, [hinge.id, ...(twin ? [twin.id] : [])]) : null;
+    const reachB = bMesh === 'pending' ? (twin?.params.reach ?? null) : effectiveB && bMesh ? hingeReach(bMesh, effectiveB, [hinge.id, ...(twin ? [twin.id] : [])]) : null;
     const params: HingeFeature['params'] = {
       ...shared,
       side: side === 'odd' ? 'even' : 'odd',

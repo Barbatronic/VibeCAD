@@ -234,6 +234,28 @@ describe('charnière', () => {
     expect(mid.direction.z).toBeCloseTo(0, 6);
   });
 
+  it.each(['cones', 'hole'] as const)('réédition d’une charnière (axe %s) : faces étiquetées, l’écart ne retombe pas à 0', (pin) => {
+    let doc = createDocument();
+    const a = addPart(doc, 'Plaque');
+    doc = a.doc;
+    const f = makePrimitiveFeature(doc, findPart(doc, a.partId)!);
+    doc = addFeature(doc, a.partId, { ...f, params: { ...f.params, width: 22, depth: 40, height: 10, position: { x: 0, y: 0, z: 0 } } } as PrimitiveFeature);
+    const axis = { start: { x: 25, y: 0, z: 10 }, end: { x: 25, y: 40, z: 10 } };
+    const offset = { x: 0, y: 0, z: -5 };
+    const h = makeHingeFeature(doc, findPart(doc, a.partId)!, { knuckles: 3, diameter: 6, clearance: 0.4, pinDiameter: 2, side: 'odd', pin, axis, offset, reach: { gap: 3, direction: { x: -1, y: 0, z: 0 } } });
+    doc = addFeature(doc, a.partId, h);
+    const engine = new RecomputeEngine(kernel, { get: () => undefined });
+    const [res] = engine.evaluateDocument(doc).slice(-1);
+    expect(res!.analysis!.solidCount).toBe(1);
+    const mesh = engine.meshOf(res!, { linearDeflection: 0.05, angularDeflection: 0.3 })!;
+    // Toutes les faces portent une étiquette : celles de la charnière sont ignorées à la mesure.
+    expect(mesh.faces.every((x) => x.tags.length > 0)).toBe(true);
+    // Les bouts des charnons, confondus avec les flancs de la plaque, ne ramènent plus l'écart à 0
+    // (l'application mesure de toute façon la pièce sans sa charnière).
+    const again = hingeReach(mesh, hingeAxis({ axis, offset })!, [h.id])!;
+    expect(again.gap).toBeGreaterThan(2.9);
+  });
+
   it('aller-retour du format natif, conforme au schéma', () => {
     for (const doc of [boxWithLid(), boxWithLid({ pin: 'cones' }), boxWithLid({ offset: { x: 0, y: 1, z: -0.5 }, relief: 4 })]) {
     const text = serializeDocument(doc);

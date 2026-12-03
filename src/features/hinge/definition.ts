@@ -79,7 +79,8 @@ export function hingeReach(mesh: MeshData, axis: { start: P3; end: P3 }, ignore:
         const t = v.x * k.x + v.y * k.y + v.z * k.z;
         const r = { x: v.x - t * k.x, y: v.y - t * k.y, z: v.z - t * k.z };
         const gap = Math.hypot(r.x, r.y, r.z);
-        if (Math.abs(t) > 1e-6 && gap > 1e-6) continue;
+        // Un point devant ou derrière (face au bout de l'axe, même confondue avec un flanc de la pièce) ne compte pas.
+        if (Math.abs(t) > 1e-6) continue;
         if (!best || gap < best.gap - 1e-9) best = { gap, direction: gap > 1e-9 ? { x: r.x / gap, y: r.y / gap, z: r.z / gap } : { x: 0, y: 0, z: 0 } };
       }
     }
@@ -87,15 +88,18 @@ export function hingeReach(mesh: MeshData, axis: { start: P3; end: P3 }, ignore:
   return best;
 }
 
-/** Rayon creusé en face des charnons de l'autre pièce, calculé : leur cercle, ou celui que balaient ses pattes, plus le jeu. */
-export function hingeAutoRelief(p: Pick<HingeParams, 'diameter' | 'clearance' | 'partnerGap'>): number {
+/**
+ * Rayon que balaient les pattes de l'autre pièce sur un tour complet, plus le jeu : la place à
+ * laisser pour un repli à 180° (suggestion ; à mi-épaisseur il peut traverser la pièce).
+ */
+export function hingeSweptRelief(p: Pick<HingeParams, 'diameter' | 'clearance' | 'partnerGap'>): number {
   const r = p.diameter / 2;
   return (p.partnerGap !== undefined && p.partnerGap > 0.05 ? Math.hypot(p.partnerGap + 1, r) : r) + p.clearance;
 }
 
-/** Rayon creusé en face des charnons de l'autre pièce : le réglage, sinon le calcul ; au moins le charnon plus le jeu. */
-export function hingeRelief(p: Pick<HingeParams, 'diameter' | 'clearance' | 'partnerGap' | 'relief'>): number {
-  return Math.max(p.relief ?? hingeAutoRelief(p), p.diameter / 2 + p.clearance);
+/** Rayon creusé en face des charnons de l'autre pièce : le réglage, sinon le minimum (le charnon plus le jeu). */
+export function hingeRelief(p: Pick<HingeParams, 'diameter' | 'clearance' | 'relief'>): number {
+  return Math.max(p.relief ?? 0, p.diameter / 2 + p.clearance);
 }
 
 /** Un charnon : de `from` à `to` mm le long de l'axe, depuis son début. */
