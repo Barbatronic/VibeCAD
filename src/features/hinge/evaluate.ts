@@ -5,7 +5,8 @@ import { canonicalFrame, type Frame3D } from '../../math/frame';
 import { normalize3, sub3 } from '../../math/vec';
 import type { ProfileRegion } from '../../sketch/profiles';
 import type { FeatureEvaluator } from '../evaluation';
-import { hingeDefinition, hingeLayout, hingeLength } from './definition';
+import { frameMatrix4, multiply4, translation4 } from '../../math/mat4';
+import { hingeConeSize, hingeCones, hingeDefinition, hingeLayout, hingeLength } from './definition';
 
 function circleRegion(radius: number, tag: string): ProfileRegion {
   const area = Math.PI * radius * radius;
@@ -20,27 +21,49 @@ export function hingeFrame(feature: HingeFeature): Frame3D {
 }
 
 /**
- * Formes de la charnière pour cette pièce : ses charnons (ajoutés), et ce qu'elle retire (la place
- * des charnons de l'autre pièce, jeu compris, et le trou de l'axe). L'appelant les libère.
+ * Formes de la charnière pour cette pièce : ses charnons (ajoutés), ce qu'elle retire (la place des
+ * charnons de l'autre pièce, jeu compris, le trou de l'axe ou les creux coniques), et les pointes
+ * coniques d'un axe imprimé, ajoutées en dernier (elles dépassent dans le jeu). L'appelant les libère.
  */
-export function hingeShapes(kernel: GeometryKernel, feature: HingeFeature): { add: KernelShape[]; remove: KernelShape[] } {
+export function hingeShapes(kernel: GeometryKernel, feature: HingeFeature): { add: KernelShape[]; remove: KernelShape[]; last: KernelShape[] } {
   const p = feature.params;
   const frame = hingeFrame(feature);
   const { own, other } = hingeLayout(p);
   const r = p.diameter / 2;
   const cylinder = (radius: number, from: number, to: number, tag: string) => kernel.makePrism({ featureId: feature.id, regions: [circleRegion(radius, tag)], frame, from, to });
+  // Cône le long de l'axe : base de rayon `radius` en `at`, pointe à `height` mm vers `towards`.
+  const cone = (at: number, towards: 1 | -1, radius: number, height: number) => {
+    const solid = kernel.makePrimitive({ featureId: feature.id, shape: 'cone', position: { x: 0, y: 0, z: 0 }, width: 0, depth: 0, height, diameter: 2 * radius, thickness: 0, topDiameter: 0 });
+    // Retourné (rotation d'un demi-tour autour de X) quand la pointe va vers le début de l'axe.
+    const turn = towards === 1 ? translation4({ x: 0, y: 0, z: 0 }) : [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1];
+    try {
+      return kernel.transformed(solid, multiply4(frameMatrix4(frame), multiply4(translation4({ x: 0, y: 0, z: at }), turn)));
+    } finally {
+      kernel.dispose(solid);
+    }
+  };
   const add: KernelShape[] = [];
   const remove: KernelShape[] = [];
+  const last: KernelShape[] = [];
   try {
     own.forEach((s, i) => add.push(cylinder(r, s.from, s.to, `knuckle:${i}`)));
     other.forEach((s, i) => remove.push(cylinder(r + p.clearance, s.from, s.to, `gap:${i}`)));
-    // Le trou dépasse d'1 mm à chaque bout : il débouche franchement.
-    if (p.pinDiameter > 0) remove.push(cylinder(p.pinDiameter / 2, -1, hingeLength(p) + 1, 'pin'));
+    if (p.pin === 'cones') {
+      // Pointes à 45° ; creux décalés du jeu perpendiculairement à la pente (jeu × √2 le long de l'axe).
+      const { radius, height } = hingeConeSize(p);
+      const extra = p.clearance * Math.SQRT2;
+      const { male, female } = hingeCones(p);
+      for (const c of male) last.push(cone(c.at, c.towards, radius, height));
+      for (const c of female) remove.push(cone(c.at, c.towards, height + extra, height + extra));
+    } else if (p.pinDiameter > 0) {
+      // Le trou dépasse d'1 mm à chaque bout : il débouche franchement.
+      remove.push(cylinder(p.pinDiameter / 2, -1, hingeLength(p) + 1, 'pin'));
+    }
   } catch (err) {
-    for (const s of [...add, ...remove]) kernel.dispose(s);
+    for (const s of [...add, ...remove, ...last]) kernel.dispose(s);
     throw err;
   }
-  return { add, remove };
+  return { add, remove, last };
 }
 
 export const evaluateHinge: FeatureEvaluator<HingeFeature> = (feature, ctx) => {
@@ -48,13 +71,16 @@ export const evaluateHinge: FeatureEvaluator<HingeFeature> = (feature, ctx) => {
   if (paramIssues.length > 0) return { status: issue(feature.id, 'error', 'INVALID_PARAMETER', { message: paramIssues[0]!.message }) };
   if (!ctx.shape || !ctx.shapeAnalysis) return { status: issue(feature.id, 'error', 'HINGE_WITHOUT_SOLID') };
   const kernel = ctx.kernel;
-  const { add, remove } = hingeShapes(kernel, feature);
+  const { add, remove, last } = hingeShapes(kernel, feature);
   let joined: KernelShape | null = null;
   let tool: KernelShape | null = null;
   try {
     joined = kernel.fuseMany(ctx.shape, add);
-    const shape = remove.length > 0 ? kernel.cutMany(joined, remove) : joined;
-    if (shape !== joined) kernel.dispose(joined);
+    const cut = remove.length > 0 ? kernel.cutMany(joined, remove) : joined;
+    if (cut !== joined) kernel.dispose(joined);
+    joined = cut;
+    const shape = last.length > 0 ? kernel.fuseMany(cut, last) : cut;
+    if (shape !== cut) kernel.dispose(cut);
     joined = null;
     // Aperçu : les charnons de cette pièce.
     tool = add.length > 1 ? kernel.fuseMany(add[0]!, add.slice(1)) : kernel.transformed(add[0]!, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -70,6 +96,6 @@ export const evaluateHinge: FeatureEvaluator<HingeFeature> = (feature, ctx) => {
     if (tool) kernel.dispose(tool);
     throw err;
   } finally {
-    for (const s of [...add, ...remove]) kernel.dispose(s);
+    for (const s of [...add, ...remove, ...last]) kernel.dispose(s);
   }
 };

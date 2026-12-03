@@ -1143,6 +1143,7 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
           clearance: num(v, p, 'clearance', pp, { min: 0 }),
           pinDiameter: num(v, p, 'pinDiameter', pp, { min: 0 }),
           side: oneOf(v, p, 'side', pp, ['odd', 'even'] as const),
+          ...(p.pin !== undefined ? { pin: oneOf(v, p, 'pin', pp, ['hole', 'cones'] as const) } : {}),
           ...(axis ? { axis: { start: point(axis, 'start', `${pp}.axis`), end: point(axis, 'end', `${pp}.axis`) } } : {}),
           ...(partner
             ? { partner: { partId: str(v, partner, 'partId', `${pp}.partner`), ...(partner.featureId !== undefined ? { featureId: str(v, partner, 'featureId', `${pp}.partner`) } : {}) } }

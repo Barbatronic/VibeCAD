@@ -2646,6 +2646,13 @@
                       "$ref": "#/$defs/id"
                     }
                   }
+                },
+                "pin": {
+                  "enum": [
+                    "hole",
+                    "cones"
+                  ],
+                  "description": "axe : trou pour un axe rapporté (hole, par défaut) ou cônes imprimés en place (cones : pointes sur les charnons impairs, creux avec le jeu dans les pairs ; pinDiameter sans effet)"
                 }
               }
             }

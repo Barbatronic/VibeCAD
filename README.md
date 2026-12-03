@@ -124,7 +124,9 @@ le projet avec son historique (esquisses cotées, étapes Part Design, paramètr
 - **Charnière** (secteur « Générer », niveau Intermédiaire) : entre deux pièces, une boîte et son
   couvercle par exemple. On clique l'arête droite où elles se rejoignent et on choisit l'autre
   pièce : les charnons se partagent en alternance entre les deux, avec du jeu (0,4 mm par défaut)
-  et un trou pour l'axe (Ø 2 pour du filament de 1,75 mm, Ø 3,2 pour une vis M3). Chaque pièce a
+  et un trou pour l'axe (Ø 2 pour du filament de 1,75 mm, Ø 3,2 pour une vis M3), ou un **axe
+  imprimé en place** : des pointes coniques à 45° qui entrent avec le jeu dans des creux, pour une
+  charnière qui sort de l'imprimante déjà montée (à valider par un essai). Chaque pièce a
   son étape « Charnière » ; modifier l'une met l'autre à jour. Les deux pièces sont aussi reliées
   dans l'Assemblage par un **pivot** sur l'axe de la charnière, qui s'ouvre jusqu'à 180° du côté où
   le couvercle s'éloigne de la boîte.

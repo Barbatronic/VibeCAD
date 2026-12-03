@@ -140,12 +140,41 @@ describe('charnière', () => {
     }
   });
 
+  it('axe imprimé en place : pointes coniques dans des creux, rien ne se touche et le couvercle est retenu', () => {
+    const [plain] = evaluate(boxWithLid({ pinDiameter: 0 }));
+    const [box, lid] = evaluate(boxWithLid({ pin: 'cones' }));
+    for (const part of [box!, lid!]) {
+      expect(part.statuses.every((s) => s.state === 'ok'), JSON.stringify(part.statuses)).toBe(true);
+      expect(part.analysis!.solidCount).toBe(1);
+    }
+    // La boîte (charnons 1, 3, 5) porte 4 pointes : r = h = 2 mm.
+    expect(box!.analysis!.volume - plain!.analysis!.volume).toBeCloseTo((4 * Math.PI * 4 * 2) / 3, 3);
+    for (const angle of [0, -90, -180]) {
+      const turned = kernel.transformed(lid!.shape!, aroundHinge(angle));
+      try {
+        expect(overlap(box!.shape!, turned), `ouvert à ${-angle}°`).toBeLessThan(1e-3);
+      } finally {
+        kernel.dispose(turned);
+      }
+    }
+    // Retenu le long de l'axe : décalé d'1 mm, le couvercle bute sur les pointes.
+    for (const dx of [-1, 1]) {
+      const slid = kernel.transformed(lid!.shape!, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, dx, 0, 0, 1]);
+      try {
+        expect(overlap(box!.shape!, slid), `décalé de ${dx}`).toBeGreaterThan(0.01);
+      } finally {
+        kernel.dispose(slid);
+      }
+    }
+  });
+
   it('aller-retour du format natif, conforme au schéma', () => {
-    const doc = boxWithLid();
+    for (const doc of [boxWithLid(), boxWithLid({ pin: 'cones' })]) {
     const text = serializeDocument(doc);
     const parsed = parseNativeFile(text);
     expect(parsed.ok && parsed.doc).toEqual(doc);
     const validate = new Ajv2020({ allErrors: true, strict: false }).compile(JSON.parse(readFileSync('docs/vibecad.schema.json', 'utf8')));
     expect(validate(JSON.parse(text)), JSON.stringify(validate.errors)).toBe(true);
+    }
   });
 });

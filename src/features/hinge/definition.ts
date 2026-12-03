@@ -34,16 +34,49 @@ export function hingeLayout(p: HingeParams): { own: HingeSpan[]; other: HingeSpa
   return { own, other };
 }
 
+/** Cône d'axe imprimé : rayon de la base (sur la face du charnon) et hauteur (pente à 45°). */
+export function hingeConeSize(p: Pick<HingeParams, 'diameter'>): { radius: number; height: number } {
+  const radius = p.diameter / 3;
+  return { radius, height: radius };
+}
+
+/**
+ * Cônes d'un axe imprimé en place, pour cette pièce : à chaque jonction entre deux charnons, le
+ * charnon impair (1er, 3e…) porte une pointe et le charnon pair un creux. `at` : position (mm le
+ * long de l'axe) de la face du charnon à pointe, `towards` : +1 ou −1, vers le charnon à creux.
+ */
+export function hingeCones(p: HingeParams): { male: { at: number; towards: 1 | -1 }[]; female: { at: number; towards: 1 | -1 }[] } {
+  const step = hingeLength(p) / p.knuckles;
+  const half = p.clearance / 2;
+  const male: { at: number; towards: 1 | -1 }[] = [];
+  const female: { at: number; towards: 1 | -1 }[] = [];
+  for (let i = 0; i + 1 < p.knuckles; i++) {
+    const b = (i + 1) * step;
+    // Le charnon d'indice pair (1er, 3e…) porte la pointe.
+    const cone = i % 2 === 0 ? { at: b - half, towards: 1 as const } : { at: b + half, towards: -1 as const };
+    (p.side === 'odd' ? male : female).push(cone);
+  }
+  return { male, female };
+}
+
 export function hingeIssues(p: HingeParams): ParamIssue[] {
   const issues: ParamIssue[] = [];
   if (!Number.isInteger(p.knuckles) || p.knuckles < 2 || p.knuckles > 25) issues.push({ field: 'knuckles', message: 'Le nombre de charnons doit être un entier entre 2 et 25.' });
   if (!(p.diameter >= 2) || p.diameter > 100) issues.push({ field: 'diameter', message: 'Le diamètre des charnons doit être compris entre 2 et 100 mm.' });
   if (!(p.clearance >= 0) || p.clearance > 3) issues.push({ field: 'clearance', message: 'Le jeu doit être compris entre 0 et 3 mm (0,3 à 0,5 mm en impression 3D).' });
-  if (!(p.pinDiameter >= 0) || (p.pinDiameter > 0 && !(p.pinDiameter <= p.diameter - 1.5)))
+  const cones = p.pin === 'cones';
+  if (!cones && (!(p.pinDiameter >= 0) || (p.pinDiameter > 0 && !(p.pinDiameter <= p.diameter - 1.5))))
     issues.push({ field: 'pinDiameter', message: `Le trou de l’axe doit laisser au moins 0,75 mm de paroi (moins de ${formatNumber(p.diameter - 1.5, 2)} mm) ; 0 : pas de trou.` });
   const length = hingeLength(p);
   if (p.axis && Number.isInteger(p.knuckles) && p.knuckles >= 2 && !(length / p.knuckles - p.clearance >= 1))
     issues.push({ field: 'knuckles', message: `Trop de charnons pour ${formatLength(length)} : chacun ferait moins d’1 mm. Réduisez leur nombre ou le jeu.` });
+  else if (cones && p.axis && Number.isInteger(p.knuckles) && p.knuckles >= 2) {
+    // Un charnon à creux en a un à chaque bout : il lui faut deux creux et 1 mm de matière entre eux.
+    const { height } = hingeConeSize(p);
+    const need = 2 * (height + p.clearance * (Math.SQRT2 - 1)) + 1 + p.clearance;
+    if (!(length / p.knuckles >= need))
+      issues.push({ field: 'knuckles', message: `Axe imprimé : chaque charnon doit mesurer au moins ${formatNumber(need, 1)} mm pour loger ses cônes. Réduisez le nombre de charnons ou leur diamètre.` });
+  }
   return issues;
 }
 
@@ -63,7 +96,7 @@ export const hingeDefinition: FeatureDefinition<HingeFeature> = {
   },
   summary(feature) {
     const p = feature.params;
-    const pin = p.pinDiameter > 0 ? `, axe Ø ${formatNumber(p.pinDiameter, 2)}` : '';
+    const pin = p.pin === 'cones' ? ', axe imprimé' : p.pinDiameter > 0 ? `, axe Ø ${formatNumber(p.pinDiameter, 2)}` : '';
     return `${p.knuckles} charnons Ø ${formatNumber(p.diameter, 2)} sur ${formatLength(hingeLength(p))}, jeu ${formatNumber(p.clearance, 2)}${pin} (charnons ${p.side === 'odd' ? 'impairs' : 'pairs'})`;
   },
   tool: {

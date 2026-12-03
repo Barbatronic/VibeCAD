@@ -1477,8 +1477,14 @@ export interface HingeParams {
   diameter: number;
   /** Jeu entre les charnons des deux pièces, en long et autour (mm). */
   clearance: number;
-  /** Ø du trou de l'axe, sur toute la longueur (mm ; 0 : aucun). */
+  /** Ø du trou de l'axe, sur toute la longueur (mm ; 0 : aucun). Sans effet avec `pin: 'cones'`. */
   pinDiameter: number;
+  /**
+   * Axe : un trou pour un axe rapporté (absent : `hole`), ou des cônes imprimés en place (`cones`) :
+   * les charnons impairs portent des pointes qui entrent, avec le jeu, dans des creux coniques des
+   * charnons pairs ; la charnière sort de l'imprimante montée.
+   */
+  pin?: 'hole' | 'cones';
   /** Charnons de cette pièce : impairs (1er, 3e…, depuis le début de l'axe) ou pairs. */
   side: 'odd' | 'even';
   /** Pièce qui porte les autres charnons, et son étape « Charnière » une fois créée. */

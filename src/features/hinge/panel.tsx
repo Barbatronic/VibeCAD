@@ -80,7 +80,22 @@ export function HingePanel(props: FeaturePanelProps<HingeFeature>) {
       {numberField('knuckles', { unit: 'charnons', step: 1, min: 2, autoFocus: true, help: 'Un nombre impair (3, 5, 7) garde la charnière symétrique.' })}
       {numberField('diameter', { unit: 'mm', step: 0.5, min: 2 })}
       {numberField('clearance', { unit: 'mm', step: 0.1, min: 0, help: 'Entre les charnons des deux pièces, en long et autour : 0,3 à 0,5 mm en impression 3D.' })}
-      {numberField('pinDiameter', { unit: 'mm', step: 0.1, min: 0, help: 'Filament 1,75 mm : 2 · vis M3 : 3,2 · clou ou pointe : son Ø + 0,2.' })}
+      <Segmented<'hole' | 'cones'>
+        label="Axe"
+        value={p.pin ?? 'hole'}
+        options={[
+          { value: 'hole', label: 'Trou pour un axe', title: 'Un trou sur toute la longueur : on y glisse du filament, une vis ou un clou' },
+          { value: 'cones', label: 'Imprimé en place', title: 'Des pointes coniques entrent dans des creux, avec le jeu : la charnière sort de l’imprimante montée' },
+        ]}
+        onChange={(pin) => update((x) => withParams(x, { pin }))}
+      />
+      {p.pin === 'cones' ? (
+        <p class="field-help" id="draft-hinge-cones">
+          Pointes à 45° (imprimables sans support), Ø de base {formatLength(p.diameter / 1.5)}. Les charnons « 1er, 3e… » portent les pointes. Faites un essai : avec un jeu trop faible, la charnière reste soudée.
+        </p>
+      ) : (
+        numberField('pinDiameter', { unit: 'mm', step: 0.1, min: 0, help: 'Filament 1,75 mm : 2 · vis M3 : 3,2 · clou ou pointe : son Ø + 0,2.' })
+      )}
       <Segmented<'odd' | 'even'>
         label="Charnons de cette pièce"
         value={p.side}
