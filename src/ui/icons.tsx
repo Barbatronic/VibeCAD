@@ -879,6 +879,14 @@ const PATHS: Record<string, JSX.Element> = {
       <circle cx="12" cy="12" r="2.2" />
     </>
   ),
+  /** Charnière : deux ailes et leurs charnons alternés autour de l'axe. */
+  hinge: (
+    <>
+      <path d="M10 4H4v16h6M14 4h6v16h-6" />
+      <path d="M10 4h4v4h-4zM10 12h4v4h-4z" />
+      <path d="M12 2.5v19" stroke-dasharray="1.5 1.5" />
+    </>
+  ),
   /** Plus d'outils (trois points). */
   more: (
     <>

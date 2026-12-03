@@ -2548,6 +2548,112 @@
         {
           "properties": {
             "type": {
+              "const": "hinge"
+            },
+            "params": {
+              "type": "object",
+              "description": "Charnière entre deux pièces : knuckles charnons Ø diameter le long de l'axe (extrémités start et end de l'arête cliquée, mm, à la place de dessin des pièces), partagés en alternance entre cette pièce (side : odd, 1er, 3e… ; even, 2e, 4e…) et la pièce partner, qui porte l'étape jumelle (featureId) aux mêmes cotes, côté opposé. clearance : jeu autour et entre les charnons de l'autre pièce ; pinDiameter : trou de l'axe sur toute la longueur (0 : aucun).",
+              "required": [
+                "knuckles",
+                "diameter",
+                "clearance",
+                "pinDiameter",
+                "side"
+              ],
+              "properties": {
+                "knuckles": {
+                  "type": "integer",
+                  "minimum": 2
+                },
+                "diameter": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "mm"
+                },
+                "clearance": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "mm"
+                },
+                "pinDiameter": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "mm, 0 : pas de trou"
+                },
+                "side": {
+                  "enum": [
+                    "odd",
+                    "even"
+                  ]
+                },
+                "axis": {
+                  "type": "object",
+                  "required": [
+                    "start",
+                    "end"
+                  ],
+                  "properties": {
+                    "start": {
+                      "type": "object",
+                      "required": [
+                        "x",
+                        "y",
+                        "z"
+                      ],
+                      "properties": {
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        },
+                        "z": {
+                          "type": "number"
+                        }
+                      }
+                    },
+                    "end": {
+                      "type": "object",
+                      "required": [
+                        "x",
+                        "y",
+                        "z"
+                      ],
+                      "properties": {
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        },
+                        "z": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                },
+                "partner": {
+                  "type": "object",
+                  "required": [
+                    "partId"
+                  ],
+                  "properties": {
+                    "partId": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "featureId": {
+                      "$ref": "#/$defs/id"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": {
               "const": "plane"
             },
             "params": {

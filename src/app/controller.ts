@@ -27,6 +27,7 @@ import {
   addResource,
   createDocument,
   findFeature,
+  makeHingeFeature,
   findPart,
   makeExtrudeFeature,
   makeImageFeature,
@@ -62,7 +63,7 @@ import {
   wrapEnsemble,
 } from '../domain/ensembles';
 import { addFolder, folderList, removeFolder, renameFolder, setFolderVisible, setPartFolder } from '../domain/folders';
-import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, Part, PartComponent } from '../domain/model';
+import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, HingeFeature, Part, PartComponent } from '../domain/model';
 import { ASSEMBLY_STUDY } from '../domain/model';
 import { expressionNames, formatArea, formatLength, formatNumber, formatVolume, PARAMETER_NAME, setParameterScope } from '../domain/units';
 import { applyParameters, parameterUses, renameParameterUses, resolveParameters } from '../features/parameters';
@@ -1981,6 +1982,12 @@ export class AppController {
       const target = sketch?.type === 'sketch' ? servoTargetInSketch(sketch) : null;
       if (target) feature = { ...feature, params: { ...feature.params, target } };
     }
+    // Charnière : l'arête droite déjà sélectionnée donne l'axe ; avec deux pièces, l'autre est la partenaire.
+    if (feature.type === 'hinge') {
+      const line = sel?.kind === 'edge' ? this.state.display[part.id]?.mesh?.edges[sel.index]?.line : undefined;
+      const others = this.state.doc.parts.filter((x) => x.id !== part.id);
+      feature = { ...feature, params: { ...feature.params, ...(line ? { axis: { start: line.start, end: line.end } } : {}), ...(others.length === 1 ? { partner: { partId: others[0]!.id } } : {}) } };
+    }
     this.openDraft({ partId: part.id, isNew: true, feature, fields: tool.initialFields(feature), errors: {} });
   }
 
@@ -2007,6 +2014,7 @@ export class AppController {
     if (feature.type === 'revolve' && draft.fields.pick === 'axis') return this.pickRevolveAxis(pick, feature);
     if (feature.type === 'axis') return this.pickDatumAxis(pick, feature);
     if (feature.type === 'servo') return this.pickServoEdge(pick, feature);
+    if (feature.type === 'hinge') return this.pickHingeEdge(pick, feature);
     if (feature.type === 'draft') return this.pickDraftFace(pick, feature);
     if (feature.type === 'extrude') return this.pickExtrudeUpTo(pick, feature);
     if (feature.type === 'shell') return this.pickShellFace(pick, feature);
@@ -2252,6 +2260,47 @@ export class AppController {
     this.updateDraft(() => ({ ...feature, params: { ...feature.params, target: { kind: 'edge', edge: r.ref } } }));
   }
 
+  /**
+   * Clic dans la vue pendant l'édition d'une charnière : l'arête droite cliquée (de cette pièce ou
+   * d'une autre, toutes à leur place de dessin) devient l'axe. Une arête d'une autre pièce la
+   * propose comme partenaire si aucune n'est choisie.
+   */
+  private pickHingeEdge(pick: ModelPick, feature: HingeFeature): void {
+    const mode = this.state.mode;
+    if (mode.kind !== 'feature') return;
+    if (pick.kind !== 'edge') return this.explain('Cliquez une arête droite : là où les deux pièces de la charnière se rejoignent.');
+    const line = this.displayedMesh(pick.partId)?.edges[pick.index]?.line;
+    if (!line) return this.explain('Cette arête n’est pas droite : la charnière tourne autour d’une arête droite.');
+    const partner = !feature.params.partner && pick.partId !== mode.draft.partId && findPart(this.state.doc, pick.partId) ? { partner: { partId: pick.partId } } : {};
+    this.updateDraft(() => ({ ...feature, params: { ...feature.params, axis: { start: line.start, end: line.end }, ...partner } }));
+  }
+
+  /**
+   * Charnière validée : la pièce partenaire reçoit (ou met à jour) son étape « Charnière », avec le
+   * même axe et les mêmes cotes, côté opposé. Une ancienne partenaire perd la sienne.
+   */
+  private syncHinge(doc: CadDocument, hinge: HingeFeature, partId: Id): CadDocument {
+    const before = findFeature(this.state.doc, hinge.id)?.feature;
+    const old = before?.type === 'hinge' ? before.params.partner : undefined;
+    const partner = hinge.params.partner;
+    const twinOf = (p: { partId: Id; featureId?: Id } | undefined) => {
+      const f = p?.featureId ? findPart(doc, p.partId)?.features.find((x) => x.id === p.featureId) : undefined;
+      return f?.type === 'hinge' ? f : undefined;
+    };
+    // Ancienne partenaire abandonnée : son étape liée à celle-ci disparaît.
+    const oldTwin = old && old.partId !== partner?.partId ? twinOf(old) : undefined;
+    if (oldTwin && oldTwin.params.partner?.featureId === hinge.id) doc = removeFeaturesCascade(doc, old!.partId, [oldTwin.id], featureDependencies).doc;
+    const target = partner ? findPart(doc, partner.partId) : undefined;
+    if (!partner || !target) return doc;
+    const { partner: _p, side, ...shared } = hinge.params;
+    const params: HingeFeature['params'] = { ...shared, side: side === 'odd' ? 'even' : 'odd', partner: { partId, featureId: hinge.id } };
+    const twin = twinOf(partner);
+    if (twin) return replaceFeature(doc, { ...twin, params });
+    const created = makeHingeFeature(doc, target, params);
+    doc = addFeature(doc, target.id, created);
+    return replaceFeature(doc, { ...hinge, params: { ...hinge.params, partner: { partId: partner.partId, featureId: created.id } } });
+  }
+
   /** Clic dans la vue pendant l'édition d'une répétition : l'arête cliquée devient la direction ou l'axe. */
   private pickPatternAxis(pick: ModelPick, feature: PatternFeature): void {
     const mode = this.state.mode;
@@ -2439,6 +2488,7 @@ export class AppController {
       if (sheet) doc = { ...doc, materials: [...(doc.materials ?? []), { ...sheet }] };
       doc = pruneSheets(doc);
     }
+    if (draft.feature.type === 'hinge') doc = this.syncHinge(doc, draft.feature, draft.partId);
     // Comme dans FreeCAD, l'esquisse utilisée par un nouveau volume est masquée (elle reste dans l'historique).
     if (draft.isNew) {
       for (const dep of featureDependencies(draft.feature)) {

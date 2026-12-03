@@ -1,0 +1,96 @@
+/** Panneau de la charnière : arête de l'axe, pièce partenaire, charnons, jeu et trou de l'axe. */
+import type { HingeFeature } from '../../domain/model';
+import { formatLength, readNumber, MIN_POSITIVE } from '../../domain/units';
+import { LengthField, Segmented } from '../../ui/components/controls';
+import { PreviewStatus, withParams } from '../../ui/components/feature-fields';
+import { useAppState } from '../../ui/context';
+import type { FeaturePanelProps } from '../panel-types';
+import { hingeIssues, hingeLength } from './definition';
+
+type NumericField = 'knuckles' | 'diameter' | 'clearance' | 'pinDiameter';
+
+const FIELD_LABELS: Record<NumericField, string> = {
+  knuckles: 'Nombre de charnons (les deux pièces)',
+  diameter: 'Ø des charnons',
+  clearance: 'Jeu',
+  pinDiameter: 'Ø du trou de l’axe (0 : aucun)',
+};
+
+export function HingePanel(props: FeaturePanelProps<HingeFeature>) {
+  const { draft, update, setField } = props;
+  const f = draft.feature;
+  const p = f.params;
+  const others = useAppState((s) => s.doc.parts.filter((x) => x.id !== draft.partId).map((x) => ({ id: x.id, name: x.name })));
+  const numberField = (field: NumericField, opts: { unit: string; step: number; min?: number; help?: string; autoFocus?: boolean }) => (
+    <LengthField
+      key={field}
+      id={`draft-${field}`}
+      label={FIELD_LABELS[field]}
+      value={draft.fields[field] ?? ''}
+      error={draft.errors[field] ?? null}
+      unit={opts.unit}
+      step={opts.step}
+      min={opts.min ?? MIN_POSITIVE}
+      {...(opts.help ? { help: opts.help } : {})}
+      {...(opts.autoFocus ? { autoFocus: true } : {})}
+      onInput={(text) => {
+        const v = readNumber(text);
+        if (v === null) return setField(field, text, { error: `${FIELD_LABELS[field]} : saisissez un nombre.` });
+        const next = withParams(f, { [field]: v } as Partial<HingeFeature['params']>);
+        const issue = hingeIssues(next.params).find((i) => i.field === field);
+        setField(field, text, issue ? { error: issue.message } : { feature: next });
+      }}
+      onEnter={props.confirm}
+      onEscape={props.cancel}
+    />
+  );
+  const partnerId = p.partner?.partId ?? '';
+  return (
+    <>
+      <p class="field-help" id="draft-hinge-axis">
+        {p.axis
+          ? `Axe sur une arête de ${formatLength(hingeLength(p))}. Cliquez une autre arête droite dans la vue 3D pour déplacer la charnière.`
+          : 'Cliquez dans la vue 3D l’arête droite où les deux pièces se rejoignent (par exemple le bord arrière du dessus d’une boîte, sous son couvercle).'}
+      </p>
+      <label class="field">
+        <span class="field-label">Autre pièce de la charnière</span>
+        <select
+          id="draft-hinge-partner"
+          class="select"
+          value={partnerId}
+          onChange={(e) => {
+            const id = (e.target as HTMLSelectElement).value;
+            update((x) => {
+              const { partner: _drop, ...rest } = x.params;
+              // Même pièce qu'avant : on garde le lien vers son étape « Charnière ».
+              if (!id) return { ...x, params: rest };
+              return { ...x, params: { ...rest, partner: x.params.partner?.partId === id ? x.params.partner : { partId: id } } };
+            });
+          }}
+        >
+          <option value="">Aucune (seulement cette pièce)</option>
+          {others.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+        <span class="field-help">Elle reçoit les autres charnons à la validation ; les deux pièces restent réglées ensemble.</span>
+      </label>
+      {numberField('knuckles', { unit: 'charnons', step: 1, min: 2, autoFocus: true, help: 'Un nombre impair (3, 5, 7) garde la charnière symétrique.' })}
+      {numberField('diameter', { unit: 'mm', step: 0.5, min: 2 })}
+      {numberField('clearance', { unit: 'mm', step: 0.1, min: 0, help: 'Entre les charnons des deux pièces, en long et autour : 0,3 à 0,5 mm en impression 3D.' })}
+      {numberField('pinDiameter', { unit: 'mm', step: 0.1, min: 0, help: 'Filament 1,75 mm : 2 · vis M3 : 3,2 · clou ou pointe : son Ø + 0,2.' })}
+      <Segmented<'odd' | 'even'>
+        label="Charnons de cette pièce"
+        value={p.side}
+        options={[
+          { value: 'odd', label: '1er, 3e…', title: 'Le premier charnon depuis le début de l’arête, puis un sur deux' },
+          { value: 'even', label: '2e, 4e…', title: 'Le deuxième charnon, puis un sur deux' },
+        ]}
+        onChange={(side) => update((x) => withParams(x, { side }))}
+      />
+      <PreviewStatus status={props.status} kind="modify" />
+    </>
+  );
+}

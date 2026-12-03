@@ -17,6 +17,7 @@ import { PatternPanel } from '../features/pattern/panel';
 import { PrimitivePanel } from '../features/primitive/panel';
 import { GearPanel } from '../features/gear/panel';
 import { ServoPanel } from '../features/servo/panel';
+import { HingePanel } from '../features/hinge/panel';
 import { BeamPanel } from '../features/beam/panel';
 import { MovePanel } from '../features/move/panel';
 import { HolePanel } from '../features/hole/panel';
@@ -43,6 +44,7 @@ export const FEATURE_PANELS: Partial<Record<FeatureType, FunctionComponent<Featu
   primitive: PrimitivePanel as FunctionComponent<FeaturePanelProps<never>>,
   gear: GearPanel as FunctionComponent<FeaturePanelProps<never>>,
   servo: ServoPanel as FunctionComponent<FeaturePanelProps<never>>,
+  hinge: HingePanel as FunctionComponent<FeaturePanelProps<never>>,
   beam: BeamPanel as FunctionComponent<FeaturePanelProps<never>>,
   move: MovePanel as FunctionComponent<FeaturePanelProps<never>>,
   hole: HolePanel as FunctionComponent<FeaturePanelProps<never>>,

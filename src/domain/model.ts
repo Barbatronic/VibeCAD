@@ -545,7 +545,7 @@ export interface PartComponent {
   editable?: boolean;
 }
 
-export type Feature = SketchFeature | ExtrudeFeature | PocketFeature | EngraveFeature | RevolveFeature | ImportedSolidFeature | FilletFeature | ChamferFeature | PatternFeature | MirrorFeature | PrimitiveFeature | ShellFeature | LoftFeature | SweepFeature | SplitFeature | DraftFeature | ThickenFeature | GearFeature | BeamFeature | MoveFeature | HoleFeature | ServoFeature | PlaneFeature | AxisFeature | SheetFeature | FlangeFeature | FoldFeature | ImageFeature;
+export type Feature = SketchFeature | ExtrudeFeature | PocketFeature | EngraveFeature | RevolveFeature | ImportedSolidFeature | FilletFeature | ChamferFeature | PatternFeature | MirrorFeature | PrimitiveFeature | ShellFeature | LoftFeature | SweepFeature | SplitFeature | DraftFeature | ThickenFeature | GearFeature | BeamFeature | MoveFeature | HoleFeature | ServoFeature | HingeFeature | PlaneFeature | AxisFeature | SheetFeature | FlangeFeature | FoldFeature | ImageFeature;
 export type FeatureType = Feature['type'];
 
 interface FeatureBase<T extends string, P> {
@@ -604,6 +604,7 @@ export type ThickenFeature = FeatureBase<'thicken', ThickenParams>;
 export type MoveFeature = FeatureBase<'move', MoveParams>;
 export type HoleFeature = FeatureBase<'hole', HoleParams>;
 export type ServoFeature = FeatureBase<'servo', ServoParams>;
+export type HingeFeature = FeatureBase<'hinge', HingeParams>;
 /** Plan et axe de construction : `visible` faux, masqués dans la vue 3D (absent : affichés). */
 export type PlaneFeature = FeatureBase<'plane', DatumPlaneParams> & { visible?: boolean };
 export type AxisFeature = FeatureBase<'axis', DatumAxisParams> & { visible?: boolean };
@@ -1451,6 +1452,32 @@ export interface ServoParams {
   target?: ServoTarget;
   /** Vrai : creuse de l'autre côté (vers la normale de la face ou de l'esquisse). */
   reversed: boolean;
+}
+
+/**
+ * Charnière entre deux pièces : des charnons (bagues) le long d'un axe, répartis en alternance
+ * entre cette pièce et la pièce partenaire, avec un jeu autour de ceux de l'autre pièce et un trou
+ * pour l'axe (filament, vis, clou). Chaque pièce porte son étape « Charnière » ; les deux restent
+ * réglées ensemble (même axe, mêmes cotes, côtés opposés).
+ */
+export interface HingeParams {
+  /**
+   * Axe : extrémités de l'arête droite cliquée (mm, à la place de dessin des pièces). Absent tant
+   * que rien n'est choisi.
+   */
+  axis?: { start: { x: number; y: number; z: number }; end: { x: number; y: number; z: number } };
+  /** Nombre total de charnons (les deux pièces ensemble). */
+  knuckles: number;
+  /** Ø extérieur des charnons (mm). */
+  diameter: number;
+  /** Jeu entre les charnons des deux pièces, en long et autour (mm). */
+  clearance: number;
+  /** Ø du trou de l'axe, sur toute la longueur (mm ; 0 : aucun). */
+  pinDiameter: number;
+  /** Charnons de cette pièce : impairs (1er, 3e…, depuis le début de l'axe) ou pairs. */
+  side: 'odd' | 'even';
+  /** Pièce qui porte les autres charnons, et son étape « Charnière » une fois créée. */
+  partner?: { partId: Id; featureId?: Id };
 }
 
 export interface ImportedSolidParams {

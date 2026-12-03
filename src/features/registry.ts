@@ -20,6 +20,7 @@ import { beamDefinition } from './beam/definition';
 import { moveDefinition } from './move/definition';
 import { holeDefinition } from './hole/definition';
 import { servoDefinition } from './servo/definition';
+import { hingeDefinition } from './hinge/definition';
 import { planeDefinition } from './plane/definition';
 import { axisDefinition } from './axis/definition';
 import { mirrorDefinition } from './mirror/definition';
@@ -39,6 +40,7 @@ export const FEATURE_DEFINITIONS: FeatureDefinitions = {
   primitive: primitiveDefinition,
   gear: gearDefinition,
   servo: servoDefinition,
+  hinge: hingeDefinition,
   beam: beamDefinition,
   move: moveDefinition,
   hole: holeDefinition,

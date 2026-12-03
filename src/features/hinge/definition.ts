@@ -1,0 +1,81 @@
+import { makeHingeFeature } from '../../domain/document';
+import type { HingeFeature, HingeParams } from '../../domain/model';
+import { formatLength, formatNumber } from '../../domain/units';
+import type { FeatureDefinition, ParamIssue } from '../definition';
+
+/** Longueur de l'axe (mm). */
+export function hingeLength(p: Pick<HingeParams, 'axis'>): number {
+  const a = p.axis;
+  return a ? Math.hypot(a.end.x - a.start.x, a.end.y - a.start.y, a.end.z - a.start.z) : 0;
+}
+
+/** Un charnon : de `from` à `to` mm le long de l'axe, depuis son début. */
+export type HingeSpan = { from: number; to: number };
+
+/**
+ * Répartition le long de l'axe : la longueur est partagée en `knuckles` parts égales, attribuées en
+ * alternance aux deux pièces. Chaque charnon laisse la moitié du jeu à ses deux bouts (pas aux bouts
+ * de l'axe) ; la place réservée aux charnons de l'autre pièce s'élargit d'autant.
+ */
+export function hingeLayout(p: HingeParams): { own: HingeSpan[]; other: HingeSpan[] } {
+  const length = hingeLength(p);
+  const n = p.knuckles;
+  const step = length / n;
+  const half = p.clearance / 2;
+  const own: HingeSpan[] = [];
+  const other: HingeSpan[] = [];
+  for (let i = 0; i < n; i++) {
+    const first = i === 0;
+    const last = i === n - 1;
+    const mine = (i % 2 === 0) === (p.side === 'odd');
+    if (mine) own.push({ from: i * step + (first ? 0 : half), to: (i + 1) * step - (last ? 0 : half) });
+    else other.push({ from: i * step - (first ? 0 : half), to: (i + 1) * step + (last ? 0 : half) });
+  }
+  return { own, other };
+}
+
+export function hingeIssues(p: HingeParams): ParamIssue[] {
+  const issues: ParamIssue[] = [];
+  if (!Number.isInteger(p.knuckles) || p.knuckles < 2 || p.knuckles > 25) issues.push({ field: 'knuckles', message: 'Le nombre de charnons doit être un entier entre 2 et 25.' });
+  if (!(p.diameter >= 2) || p.diameter > 100) issues.push({ field: 'diameter', message: 'Le diamètre des charnons doit être compris entre 2 et 100 mm.' });
+  if (!(p.clearance >= 0) || p.clearance > 3) issues.push({ field: 'clearance', message: 'Le jeu doit être compris entre 0 et 3 mm (0,3 à 0,5 mm en impression 3D).' });
+  if (!(p.pinDiameter >= 0) || (p.pinDiameter > 0 && !(p.pinDiameter <= p.diameter - 1.5)))
+    issues.push({ field: 'pinDiameter', message: `Le trou de l’axe doit laisser au moins 0,75 mm de paroi (moins de ${formatNumber(p.diameter - 1.5, 2)} mm) ; 0 : pas de trou.` });
+  const length = hingeLength(p);
+  if (p.axis && Number.isInteger(p.knuckles) && p.knuckles >= 2 && !(length / p.knuckles - p.clearance >= 1))
+    issues.push({ field: 'knuckles', message: `Trop de charnons pour ${formatLength(length)} : chacun ferait moins d’1 mm. Réduisez leur nombre ou le jeu.` });
+  return issues;
+}
+
+export const hingeDefinition: FeatureDefinition<HingeFeature> = {
+  type: 'hinge',
+  label: 'Charnière',
+  namePrefix: 'Charnière',
+  explanation:
+    'Générateur : charnière entre deux pièces (une boîte et son couvercle…), posée sur une arête droite cliquée dans la vue 3D. Les charnons se partagent en alternance entre les deux pièces, avec du jeu et un trou pour l’axe (filament, vis ou clou). Les deux pièces restent réglées ensemble.',
+  icon: 'hinge',
+  affectsSolid: true,
+  dependencies: () => [],
+  validate(feature) {
+    const issues = hingeIssues(feature.params);
+    if (!feature.params.axis) issues.push({ field: 'axis', message: 'Cliquez dans la vue 3D l’arête droite où poser la charnière (là où les deux pièces se rejoignent).' });
+    return issues;
+  },
+  summary(feature) {
+    const p = feature.params;
+    const pin = p.pinDiameter > 0 ? `, axe Ø ${formatNumber(p.pinDiameter, 2)}` : '';
+    return `${p.knuckles} charnons Ø ${formatNumber(p.diameter, 2)} sur ${formatLength(hingeLength(p))}, jeu ${formatNumber(p.clearance, 2)}${pin} (charnons ${p.side === 'odd' ? 'impairs' : 'pairs'})`;
+  },
+  tool: {
+    input: 'part',
+    requiresSolid: true,
+    requiresSolidReason: 'La charnière s’accroche à la pièce : créez d’abord son volume (une extrusion).',
+    previewKind: 'modify',
+    create: (doc, part) => makeHingeFeature(doc, part),
+    initialFields: (feature) => {
+      const t = (v: number) => String(v).replace('.', ',');
+      const p = feature.params;
+      return { knuckles: String(p.knuckles), diameter: t(p.diameter), clearance: t(p.clearance), pinDiameter: t(p.pinDiameter) };
+    },
+  },
+};

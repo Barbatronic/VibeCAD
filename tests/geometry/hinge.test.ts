@@ -1,0 +1,128 @@
+import { readFileSync } from 'node:fs';
+import Ajv2020 from 'ajv/dist/2020';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { addFeature, addPart, createDocument, findPart, makeHingeFeature, makePrimitiveFeature, replaceFeature } from '../../src/domain/document';
+import type { CadDocument, HingeFeature, PrimitiveFeature } from '../../src/domain/model';
+import { RecomputeEngine } from '../../src/features/engine';
+import { hingeLayout } from '../../src/features/hinge/definition';
+import type { GeometryKernel, KernelShape } from '../../src/geometry/kernel';
+import { canonicalFrame } from '../../src/math/frame';
+import { parseNativeFile, serializeDocument } from '../../src/io/native-format';
+import { getKernel } from '../helpers/kernel';
+
+let kernel: GeometryKernel;
+beforeAll(async () => {
+  kernel = await getKernel();
+});
+
+/** Évaluation de la boîte puis du couvercle (les deux dernières pièces du projet). */
+const evaluate = (doc: CadDocument) => new RecomputeEngine(kernel, { get: () => undefined }).evaluateDocument(doc).slice(-2);
+
+/**
+ * Boîte 40 × 30 × 20 (x de −20 à 20, y de −15 à 15, z de 0 à 20) et couvercle 40 × 30 × 5 posé
+ * dessus ; charnière sur l'arête arrière du dessus de la boîte (y = 15, z = 20).
+ */
+function boxWithLid(params: Partial<HingeFeature['params']> = {}) {
+  let doc = createDocument();
+  const a = addPart(doc, 'Boîte');
+  doc = a.doc;
+  const b = addPart(doc, 'Couvercle');
+  doc = b.doc;
+  const box = makePrimitiveFeature(doc, findPart(doc, a.partId)!);
+  doc = addFeature(doc, a.partId, { ...box, params: { ...box.params, width: 40, depth: 30, height: 20, position: { x: -20, y: -15, z: 0 } } } as PrimitiveFeature);
+  const lid = makePrimitiveFeature(doc, findPart(doc, b.partId)!);
+  doc = addFeature(doc, b.partId, { ...lid, params: { ...lid.params, width: 40, depth: 30, height: 5, position: { x: -20, y: -15, z: 20 } } } as PrimitiveFeature);
+  const axis = { start: { x: -20, y: 15, z: 20 }, end: { x: 20, y: 15, z: 20 } };
+  const h1 = makeHingeFeature(doc, findPart(doc, a.partId)!, { axis, ...params });
+  doc = addFeature(doc, a.partId, h1);
+  const h2 = makeHingeFeature(doc, findPart(doc, b.partId)!, { ...h1.params, side: h1.params.side === 'odd' ? 'even' : 'odd', partner: { partId: a.partId, featureId: h1.id } });
+  doc = addFeature(doc, b.partId, h2);
+  doc = replaceFeature(doc, { ...h1, params: { ...h1.params, partner: { partId: b.partId, featureId: h2.id } } });
+  return doc;
+}
+
+/** Rotation d'angle `deg` autour de l'axe X passant par (0, 15, 20), matrice colonne par colonne. */
+function aroundHinge(deg: number): number[] {
+  const t = (deg * Math.PI) / 180;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const y0 = 15;
+  const z0 = 20;
+  return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, y0 - c * y0 + s * z0, z0 - s * y0 - c * z0, 1];
+}
+
+function overlap(a: KernelShape, b: KernelShape): number {
+  const c = kernel.common(a, b);
+  try {
+    return kernel.volumeOf(c).volume;
+  } finally {
+    kernel.dispose(c);
+  }
+}
+
+describe('charnière', () => {
+  it('répartit les charnons en alternance, jeu compris', () => {
+    const p = { axis: { start: { x: 0, y: 0, z: 0 }, end: { x: 50, y: 0, z: 0 } }, knuckles: 5, diameter: 6, clearance: 0.4, pinDiameter: 2, side: 'odd' as const };
+    const odd = hingeLayout(p);
+    expect(odd.own).toEqual([
+      { from: 0, to: 9.8 },
+      { from: 20.2, to: 29.8 },
+      { from: 40.2, to: 50 },
+    ]);
+    expect(odd.other.map((s) => [s.from, s.to])).toEqual([
+      [9.8, 20.2],
+      [29.8, 40.2],
+    ]);
+    const even = hingeLayout({ ...p, side: 'even' });
+    expect(even.own.map((s) => [s.from, s.to])).toEqual([
+      [10.2, 19.8],
+      [30.2, 39.8],
+    ]);
+  });
+
+  it('boîte et couvercle : un seul solide chacun, sans se toucher, ouvrable jusqu’à 180°', () => {
+    const doc = boxWithLid();
+    const [box, lid] = evaluate(doc);
+    for (const part of [box!, lid!]) {
+      expect(part.failedFeatureId).toBeNull();
+      expect(part.statuses.every((s) => s.state === 'ok'), JSON.stringify(part.statuses)).toBe(true);
+      expect(part.analysis!.solidCount).toBe(1);
+      // Les charnons dépassent derrière l'arête de 3 mm (Ø 6).
+      expect(part.analysis!.bbox!.max.y).toBeCloseTo(18, 3);
+    }
+    expect(overlap(box!.shape!, lid!.shape!)).toBeLessThan(1e-3);
+    for (const angle of [-45, -90, -135, -180]) {
+      const turned = kernel.transformed(lid!.shape!, aroundHinge(angle));
+      try {
+        expect(overlap(box!.shape!, turned), `ouvert à ${-angle}°`).toBeLessThan(1e-3);
+      } finally {
+        kernel.dispose(turned);
+      }
+    }
+    // Le trou de l'axe traverse les charnons des deux pièces.
+    const pin = kernel.makePrism({ featureId: 'pin', regions: [{ outer: { segments: [{ kind: 'circle', entityId: 'c', center: { x: 0, y: 0 }, radius: 0.9, clockwise: false }], signedArea: Math.PI * 0.81 }, holes: [], area: Math.PI * 0.81 }], frame: { ...canonicalFrame({ x: -20, y: 15, z: 20 }, { x: 1, y: 0, z: 0 }), origin: { x: -20, y: 15, z: 20 } }, from: 0, to: 40 });
+    try {
+      expect(overlap(box!.shape!, pin)).toBeLessThan(1e-3);
+      expect(overlap(lid!.shape!, pin)).toBeLessThan(1e-3);
+    } finally {
+      kernel.dispose(pin);
+    }
+  });
+
+  it('sans trou ni jeu, la boîte gagne exactement ses charnons hors de la boîte', () => {
+    const [box] = evaluate(boxWithLid({ clearance: 0, pinDiameter: 0 }));
+    // Charnons 1, 3 et 5 de 8 mm : trois quarts de cylindre hors de la boîte ; charnons 2 et 4 : un
+    // quart de cylindre retiré de la boîte.
+    const quarter = (Math.PI * 9) / 4;
+    expect(box!.analysis!.volume).toBeCloseTo(40 * 30 * 20 + 3 * quarter * 3 * 8 - 2 * quarter * 8, 3);
+  });
+
+  it('aller-retour du format natif, conforme au schéma', () => {
+    const doc = boxWithLid();
+    const text = serializeDocument(doc);
+    const parsed = parseNativeFile(text);
+    expect(parsed.ok && parsed.doc).toEqual(doc);
+    const validate = new Ajv2020({ allErrors: true, strict: false }).compile(JSON.parse(readFileSync('docs/vibecad.schema.json', 'utf8')));
+    expect(validate(JSON.parse(text)), JSON.stringify(validate.errors)).toBe(true);
+  });
+});
