@@ -168,7 +168,7 @@ describe('charnière', () => {
     }
   });
 
-  it('deux plaques à plat écartées de 6 mm : pattes jusqu’aux charnons, repli sans se toucher', () => {
+  it.each([undefined, 3.4])('deux plaques à plat écartées de 6 mm (dégagement %s) : pattes jusqu’aux charnons, repli sans se toucher', (relief) => {
     // Plaque 1 : 22 × 40 × 10 à l'origine. Plaque 2 : 40 × 40 × 10 dessinée à l'origine, posée à
     // x = 28 dans l'assemblage. Axe au milieu de l'écart, sur le dessus (x = 25, z = 10).
     let doc = createDocument();
@@ -182,7 +182,7 @@ describe('charnière', () => {
     };
     plate(a.partId, 22);
     plate(b.partId, 40);
-    const common = { knuckles: 5, diameter: 6, clearance: 0.4, pinDiameter: 2 };
+    const common = { knuckles: 5, diameter: 6, clearance: 0.4, pinDiameter: 2, ...(relief !== undefined ? { relief } : {}) };
     const h1 = makeHingeFeature(doc, findPart(doc, a.partId)!, { ...common, side: 'odd', axis: { start: { x: 25, y: 0, z: 10 }, end: { x: 25, y: 40, z: 10 } }, reach: { gap: 3, direction: { x: -1, y: 0, z: 0 } }, partnerGap: 3 });
     doc = addFeature(doc, a.partId, h1);
     const h2 = makeHingeFeature(doc, findPart(doc, b.partId)!, { ...common, side: 'even', axis: { start: { x: -3, y: 0, z: 10 }, end: { x: -3, y: 40, z: 10 } }, reach: { gap: 3, direction: { x: 1, y: 0, z: 0 } }, partnerGap: 3 });
@@ -202,6 +202,8 @@ describe('charnière', () => {
       const z0 = 10;
       return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x0 + c * (28 - x0) + s * (0 - z0), 0, z0 - s * (28 - x0) + c * (0 - z0), 1];
     };
+    // Dégagement minimal : la plaque 1 garde plus de matière que le dégagement calculé (5,4 mm).
+    if (relief !== undefined) expect(p1!.analysis!.volume).toBeGreaterThan(22 * 40 * 10 - 200);
     for (const angle of [0, -45, -90, -135, -170]) {
       const moved = kernel.transformed(p2!.shape!, place(angle));
       try {

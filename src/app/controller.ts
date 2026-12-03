@@ -2362,7 +2362,7 @@ export class AppController {
     }
     const target = partner ? findPart(doc, partner.partId) : undefined;
     if (!partner || !target) return doc;
-    const { partner: _p, side, axis, reach, partnerGap, ...shared } = hinge.params;
+    const { partner: _p, side, axis, reach, partnerGap, relief: _relief, ...shared } = hinge.params;
     const twin = twinOf(partner);
     const axisB = axis ? this.axisIn(partner.partId, axis) : undefined;
     const bMesh = this.state.display[partner.partId]?.mesh;
@@ -2374,6 +2374,8 @@ export class AppController {
       ...(axisB ? { axis: axisB } : {}),
       ...(reachB && reachB.gap > 0.05 ? { reach: reachB } : {}),
       ...(reach ? { partnerGap: reach.gap } : {}),
+      // Le dégagement dépend des pattes de l'autre pièce : chacune garde le sien.
+      ...(twin?.params.relief !== undefined ? { relief: twin.params.relief } : {}),
     };
     let twinId: Id;
     if (twin) {

@@ -1496,6 +1496,12 @@ export interface HingeParams {
   reach?: { gap: number; direction: { x: number; y: number; z: number } };
   /** Distance de l'axe à la pièce partenaire (mm) : la place que ses pattes balaient en tournant. */
   partnerGap?: number;
+  /**
+   * Rayon creusé dans cette pièce en face des charnons de l'autre (mm), jeu compris. Absent :
+   * calculé (le cercle que balaient les pattes de l'autre pièce sur un tour, plus le jeu). Jamais
+   * moins que le charnon plus le jeu.
+   */
+  relief?: number;
 }
 
 export interface ImportedSolidParams {

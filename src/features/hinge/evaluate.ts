@@ -6,7 +6,7 @@ import { cross3, dot3, normalize3, sub3, type Vec3 } from '../../math/vec';
 import type { ProfileRegion } from '../../sketch/profiles';
 import type { FeatureEvaluator } from '../evaluation';
 import { frameMatrix4, multiply4, translation4 } from '../../math/mat4';
-import { hingeConeSize, hingeCones, hingeDefinition, hingeLayout, hingeLength } from './definition';
+import { hingeConeSize, hingeCones, hingeDefinition, hingeLayout, hingeLength, hingeRelief } from './definition';
 
 function circleRegion(radius: number, tag: string): ProfileRegion {
   const area = Math.PI * radius * radius;
@@ -68,15 +68,16 @@ export function hingeShapes(kernel: GeometryKernel, feature: HingeFeature, bbox?
     const region: ProfileRegion = { outer: { segments: pts.map((start, i) => ({ kind: 'line' as const, entityId: `bridge:${i}`, start, end: pts[(i + 1) % 4]! })), signedArea: Math.abs(area) }, holes: [], area: Math.abs(area) };
     return region;
   })();
-  // Les pattes de l'autre pièce balaient un cercle plus grand que ses charnons : place à laisser.
-  const sweep = p.partnerGap !== undefined && p.partnerGap > 0.05 ? Math.hypot(p.partnerGap + 1, r) : r;
+  // Les pattes de l'autre pièce balaient un cercle plus grand que ses charnons : place à laisser
+  // (réglable : le calcul suppose un tour complet).
+  const relief = hingeRelief(p);
   const add: KernelShape[] = [];
   const remove: KernelShape[] = [];
   const last: KernelShape[] = [];
   try {
     own.forEach((s, i) => add.push(cylinder(r, s.from, s.to, `knuckle:${i}`)));
     if (bridge) own.forEach((s) => add.push(kernel.makePrism({ featureId: feature.id, regions: [bridge], frame, from: s.from, to: s.to })));
-    other.forEach((s, i) => remove.push(cylinder(sweep + p.clearance, s.from, s.to, `gap:${i}`)));
+    other.forEach((s, i) => remove.push(cylinder(relief, s.from, s.to, `gap:${i}`)));
     if (p.pin === 'cones') {
       // Pointes à 45° ; creux décalés du jeu perpendiculairement à la pente (jeu × √2 le long de l'axe).
       const { radius, height } = hingeConeSize(p);

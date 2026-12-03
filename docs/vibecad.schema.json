@@ -2691,6 +2691,11 @@
                   "type": "number",
                   "minimum": 0,
                   "description": "mm, distance de l'axe à la pièce partenaire : place laissée à ses pattes quand elle tourne"
+                },
+                "relief": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "mm, rayon creusé en face des charnons de l'autre pièce, jeu compris (absent : calculé d'après ses pattes ; jamais moins que diameter / 2 + clearance)"
                 }
               }
             }

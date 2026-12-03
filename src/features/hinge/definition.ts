@@ -43,6 +43,17 @@ export function hingeReach(mesh: MeshData, axis: { start: P3; end: P3 }, ignore:
   return best;
 }
 
+/** Rayon creusé en face des charnons de l'autre pièce, calculé : leur cercle, ou celui que balaient ses pattes, plus le jeu. */
+export function hingeAutoRelief(p: Pick<HingeParams, 'diameter' | 'clearance' | 'partnerGap'>): number {
+  const r = p.diameter / 2;
+  return (p.partnerGap !== undefined && p.partnerGap > 0.05 ? Math.hypot(p.partnerGap + 1, r) : r) + p.clearance;
+}
+
+/** Rayon creusé en face des charnons de l'autre pièce : le réglage, sinon le calcul ; au moins le charnon plus le jeu. */
+export function hingeRelief(p: Pick<HingeParams, 'diameter' | 'clearance' | 'partnerGap' | 'relief'>): number {
+  return Math.max(p.relief ?? hingeAutoRelief(p), p.diameter / 2 + p.clearance);
+}
+
 /** Un charnon : de `from` à `to` mm le long de l'axe, depuis son début. */
 export type HingeSpan = { from: number; to: number };
 
@@ -98,6 +109,8 @@ export function hingeIssues(p: HingeParams): ParamIssue[] {
   if (!Number.isInteger(p.knuckles) || p.knuckles < 2 || p.knuckles > 25) issues.push({ field: 'knuckles', message: 'Le nombre de charnons doit être un entier entre 2 et 25.' });
   if (!(p.diameter >= 2) || p.diameter > 100) issues.push({ field: 'diameter', message: 'Le diamètre des charnons doit être compris entre 2 et 100 mm.' });
   if (!(p.clearance >= 0) || p.clearance > 3) issues.push({ field: 'clearance', message: 'Le jeu doit être compris entre 0 et 3 mm (0,3 à 0,5 mm en impression 3D).' });
+  if (p.relief !== undefined && !(p.relief >= p.diameter / 2 + p.clearance - 1e-9))
+    issues.push({ field: 'relief', message: `Le dégagement doit laisser passer les charnons de l’autre pièce : au moins ${formatNumber(p.diameter / 2 + p.clearance, 2)} mm (rayon du charnon plus le jeu).` });
   const cones = p.pin === 'cones';
   if (!cones && (!(p.pinDiameter >= 0) || (p.pinDiameter > 0 && !(p.pinDiameter <= p.diameter - 1.5))))
     issues.push({ field: 'pinDiameter', message: `Le trou de l’axe doit laisser au moins 0,75 mm de paroi (moins de ${formatNumber(p.diameter - 1.5, 2)} mm) ; 0 : pas de trou.` });
@@ -142,7 +155,7 @@ export const hingeDefinition: FeatureDefinition<HingeFeature> = {
     initialFields: (feature) => {
       const t = (v: number) => String(v).replace('.', ',');
       const p = feature.params;
-      return { knuckles: String(p.knuckles), diameter: t(p.diameter), clearance: t(p.clearance), pinDiameter: t(p.pinDiameter) };
+      return { knuckles: String(p.knuckles), diameter: t(p.diameter), clearance: t(p.clearance), pinDiameter: t(p.pinDiameter), relief: p.relief !== undefined ? t(p.relief) : '' };
     },
   },
 };

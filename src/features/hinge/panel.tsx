@@ -5,7 +5,7 @@ import { LengthField, Segmented } from '../../ui/components/controls';
 import { PreviewStatus, withParams } from '../../ui/components/feature-fields';
 import { useAppState } from '../../ui/context';
 import type { FeaturePanelProps } from '../panel-types';
-import { hingeIssues, hingeLength } from './definition';
+import { hingeAutoRelief, hingeIssues, hingeLength } from './definition';
 
 type NumericField = 'knuckles' | 'diameter' | 'clearance' | 'pinDiameter';
 
@@ -80,6 +80,31 @@ export function HingePanel(props: FeaturePanelProps<HingeFeature>) {
       {numberField('knuckles', { unit: 'charnons', step: 1, min: 2, autoFocus: true, help: 'Un nombre impair (3, 5, 7) garde la charnière symétrique.' })}
       {numberField('diameter', { unit: 'mm', step: 0.5, min: 2 })}
       {numberField('clearance', { unit: 'mm', step: 0.1, min: 0, help: 'Entre les charnons des deux pièces, en long et autour : 0,3 à 0,5 mm en impression 3D.' })}
+      {p.partnerGap !== undefined && p.partnerGap > 0.05 ? (
+        <LengthField
+          id="draft-relief"
+          label="Dégagement (rayon creusé face aux charnons de l’autre pièce)"
+          value={draft.fields.relief ?? ''}
+          error={draft.errors.relief ?? null}
+          unit="mm"
+          step={0.5}
+          min={p.diameter / 2 + p.clearance}
+          help={`Vide : ${formatLength(hingeAutoRelief(p))}, la place que balaient les pattes de l’autre pièce sur un tour complet. Le minimum, ${formatLength(p.diameter / 2 + p.clearance)}, laisse juste passer ses charnons : vérifiez alors le mouvement (onglet Assemblage, Collisions).`}
+          onInput={(text) => {
+            if (text.trim() === '') {
+              const { relief: _drop, ...rest } = f.params;
+              return setField('relief', text, { feature: { ...f, params: rest } });
+            }
+            const v = readNumber(text);
+            if (v === null) return setField('relief', text, { error: 'Dégagement : saisissez un nombre, ou laissez vide pour le calcul.' });
+            const next = withParams(f, { relief: v });
+            const issue = hingeIssues(next.params).find((i) => i.field === 'relief');
+            setField('relief', text, issue ? { error: issue.message } : { feature: next });
+          }}
+          onEnter={props.confirm}
+          onEscape={props.cancel}
+        />
+      ) : null}
       <Segmented<'hole' | 'cones'>
         label="Axe"
         value={p.pin ?? 'hole'}
