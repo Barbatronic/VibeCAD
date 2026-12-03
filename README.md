@@ -127,7 +127,10 @@ le projet avec son historique (esquisses cotées, étapes Part Design, paramètr
   et un trou pour l'axe (Ø 2 pour du filament de 1,75 mm, Ø 3,2 pour une vis M3), ou un **axe
   imprimé en place** : des pointes coniques à 45° qui entrent avec le jeu dans des creux, pour une
   charnière qui sort de l'imprimante déjà montée (à valider par un essai). Chaque pièce a
-  son étape « Charnière » ; modifier l'une met l'autre à jour. Les deux pièces sont aussi reliées
+  son étape « Charnière » ; modifier l'une met l'autre à jour. Les pièces peuvent être dessinées
+  chacune à l'origine puis posées dans l'Assemblage : la charnière suit leur place. Deux plaques
+  écartées : cliquer l'arête de l'une puis celle d'en face sur l'autre place l'axe au milieu, et
+  des pattes relient les charnons à leur plaque. Les deux pièces sont aussi reliées
   dans l'Assemblage par un **pivot** sur l'axe de la charnière, qui s'ouvre jusqu'à 180° du côté où
   le couvercle s'éloigne de la boîte.
 - **Répétition** d'une extrusion, d'une poche (un trou…) ou d'une révolution : en ligne, en

@@ -1489,6 +1489,13 @@ export interface HingeParams {
   side: 'odd' | 'even';
   /** Pièce qui porte les autres charnons, et son étape « Charnière » une fois créée. */
   partner?: { partId: Id; featureId?: Id };
+  /**
+   * Axe écarté de la pièce (deux plaques posées côte à côte) : distance de l'axe à la matière de
+   * cette pièce (mm) et direction (repère de la pièce), pour accrocher les charnons par une patte.
+   */
+  reach?: { gap: number; direction: { x: number; y: number; z: number } };
+  /** Distance de l'axe à la pièce partenaire (mm) : la place que ses pattes balaient en tournant. */
+  partnerGap?: number;
 }
 
 export interface ImportedSolidParams {

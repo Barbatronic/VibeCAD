@@ -2653,6 +2653,44 @@
                     "cones"
                   ],
                   "description": "axe : trou pour un axe rapporté (hole, par défaut) ou cônes imprimés en place (cones : pointes sur les charnons impairs, creux avec le jeu dans les pairs ; pinDiameter sans effet)"
+                },
+                "reach": {
+                  "type": "object",
+                  "required": [
+                    "gap",
+                    "direction"
+                  ],
+                  "description": "axe écarté de la pièce : distance de l'axe à sa matière (mm) et direction, pour accrocher les charnons par une patte",
+                  "properties": {
+                    "gap": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "direction": {
+                      "type": "object",
+                      "required": [
+                        "x",
+                        "y",
+                        "z"
+                      ],
+                      "properties": {
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        },
+                        "z": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                },
+                "partnerGap": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "mm, distance de l'axe à la pièce partenaire : place laissée à ses pattes quand elle tourne"
                 }
               }
             }

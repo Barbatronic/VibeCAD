@@ -168,6 +168,50 @@ describe('charnière', () => {
     }
   });
 
+  it('deux plaques à plat écartées de 6 mm : pattes jusqu’aux charnons, repli sans se toucher', () => {
+    // Plaque 1 : 22 × 40 × 10 à l'origine. Plaque 2 : 40 × 40 × 10 dessinée à l'origine, posée à
+    // x = 28 dans l'assemblage. Axe au milieu de l'écart, sur le dessus (x = 25, z = 10).
+    let doc = createDocument();
+    const a = addPart(doc, 'Plaque 1');
+    doc = a.doc;
+    const b = addPart(doc, 'Plaque 2');
+    doc = b.doc;
+    const plate = (partId: string, width: number) => {
+      const f = makePrimitiveFeature(doc, findPart(doc, partId)!);
+      doc = addFeature(doc, partId, { ...f, params: { ...f.params, width, depth: 40, height: 10, position: { x: 0, y: 0, z: 0 } } } as PrimitiveFeature);
+    };
+    plate(a.partId, 22);
+    plate(b.partId, 40);
+    const common = { knuckles: 5, diameter: 6, clearance: 0.4, pinDiameter: 2 };
+    const h1 = makeHingeFeature(doc, findPart(doc, a.partId)!, { ...common, side: 'odd', axis: { start: { x: 25, y: 0, z: 10 }, end: { x: 25, y: 40, z: 10 } }, reach: { gap: 3, direction: { x: -1, y: 0, z: 0 } }, partnerGap: 3 });
+    doc = addFeature(doc, a.partId, h1);
+    const h2 = makeHingeFeature(doc, findPart(doc, b.partId)!, { ...common, side: 'even', axis: { start: { x: -3, y: 0, z: 10 }, end: { x: -3, y: 40, z: 10 } }, reach: { gap: 3, direction: { x: 1, y: 0, z: 0 } }, partnerGap: 3 });
+    doc = addFeature(doc, b.partId, h2);
+    const [p1, p2] = evaluate(doc);
+    for (const part of [p1!, p2!]) {
+      expect(part.statuses.every((s) => s.state === 'ok'), JSON.stringify(part.statuses)).toBe(true);
+      expect(part.analysis!.solidCount).toBe(1);
+    }
+    // Plaque 2 à sa place, puis repliée autour de l'axe (rotation autour de +Y, vers le haut).
+    const place = (deg: number) => {
+      const t = (deg * Math.PI) / 180;
+      const c = Math.cos(t);
+      const s = Math.sin(t);
+      // Translation de 28 en X, puis rotation autour de la droite x = 25, z = 10.
+      const x0 = 25;
+      const z0 = 10;
+      return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, x0 + c * (28 - x0) + s * (0 - z0), 0, z0 - s * (28 - x0) + c * (0 - z0), 1];
+    };
+    for (const angle of [0, -45, -90, -135, -170]) {
+      const moved = kernel.transformed(p2!.shape!, place(angle));
+      try {
+        expect(overlap(p1!.shape!, moved), `replié de ${-angle}°`).toBeLessThan(1e-3);
+      } finally {
+        kernel.dispose(moved);
+      }
+    }
+  });
+
   it('aller-retour du format natif, conforme au schéma', () => {
     for (const doc of [boxWithLid(), boxWithLid({ pin: 'cones' })]) {
     const text = serializeDocument(doc);

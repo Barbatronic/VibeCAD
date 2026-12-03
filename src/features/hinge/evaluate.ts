@@ -2,7 +2,7 @@ import type { HingeFeature } from '../../domain/model';
 import { issue, okStatus } from '../../domain/status';
 import type { GeometryKernel, KernelShape } from '../../geometry/kernel';
 import { canonicalFrame, type Frame3D } from '../../math/frame';
-import { normalize3, sub3 } from '../../math/vec';
+import { cross3, dot3, normalize3, sub3, type Vec3 } from '../../math/vec';
 import type { ProfileRegion } from '../../sketch/profiles';
 import type { FeatureEvaluator } from '../evaluation';
 import { frameMatrix4, multiply4, translation4 } from '../../math/mat4';
@@ -25,7 +25,7 @@ export function hingeFrame(feature: HingeFeature): Frame3D {
  * charnons de l'autre pièce, jeu compris, le trou de l'axe ou les creux coniques), et les pointes
  * coniques d'un axe imprimé, ajoutées en dernier (elles dépassent dans le jeu). L'appelant les libère.
  */
-export function hingeShapes(kernel: GeometryKernel, feature: HingeFeature): { add: KernelShape[]; remove: KernelShape[]; last: KernelShape[] } {
+export function hingeShapes(kernel: GeometryKernel, feature: HingeFeature, bbox?: { min: Vec3; max: Vec3 } | null): { add: KernelShape[]; remove: KernelShape[]; last: KernelShape[] } {
   const p = feature.params;
   const frame = hingeFrame(feature);
   const { own, other } = hingeLayout(p);
@@ -42,12 +42,41 @@ export function hingeShapes(kernel: GeometryKernel, feature: HingeFeature): { ad
       kernel.dispose(solid);
     }
   };
+  // Patte : relie chaque charnon à la pièce quand l'axe en est écarté (plaques côte à côte), sur
+  // l'épaisseur du charnon sans dépasser de la pièce ; elle entre d'1 mm dans la matière.
+  const bridge = (() => {
+    const reach = p.reach;
+    if (!reach || !(reach.gap > 0.05)) return null;
+    const u = normalize3(sub3(reach.direction, { x: 0, y: 0, z: 0 }));
+    const v = cross3(frame.normal, u);
+    let lo = -r;
+    let hi = r;
+    if (bbox) {
+      const along = [bbox.min.x, bbox.max.x].flatMap((x) => [bbox.min.y, bbox.max.y].flatMap((y) => [bbox.min.z, bbox.max.z].map((z) => dot3(sub3({ x, y, z }, frame.origin), v))));
+      const a = Math.max(lo, Math.min(...along));
+      const b = Math.min(hi, Math.max(...along));
+      if (b - a > 0.5) [lo, hi] = [a, b];
+    }
+    const length = reach.gap + 1;
+    const corner = (a: number, b: number) => {
+      const w = { x: a * u.x + b * v.x, y: a * u.y + b * v.y, z: a * u.z + b * v.z };
+      return { x: dot3(w, frame.xAxis), y: dot3(w, frame.yAxis) };
+    };
+    let pts = [corner(0, lo), corner(length, lo), corner(length, hi), corner(0, hi)];
+    const area = pts.reduce((acc, a, i) => acc + a.x * pts[(i + 1) % 4]!.y - pts[(i + 1) % 4]!.x * a.y, 0) / 2;
+    if (area < 0) pts = pts.reverse();
+    const region: ProfileRegion = { outer: { segments: pts.map((start, i) => ({ kind: 'line' as const, entityId: `bridge:${i}`, start, end: pts[(i + 1) % 4]! })), signedArea: Math.abs(area) }, holes: [], area: Math.abs(area) };
+    return region;
+  })();
+  // Les pattes de l'autre pièce balaient un cercle plus grand que ses charnons : place à laisser.
+  const sweep = p.partnerGap !== undefined && p.partnerGap > 0.05 ? Math.hypot(p.partnerGap + 1, r) : r;
   const add: KernelShape[] = [];
   const remove: KernelShape[] = [];
   const last: KernelShape[] = [];
   try {
     own.forEach((s, i) => add.push(cylinder(r, s.from, s.to, `knuckle:${i}`)));
-    other.forEach((s, i) => remove.push(cylinder(r + p.clearance, s.from, s.to, `gap:${i}`)));
+    if (bridge) own.forEach((s) => add.push(kernel.makePrism({ featureId: feature.id, regions: [bridge], frame, from: s.from, to: s.to })));
+    other.forEach((s, i) => remove.push(cylinder(sweep + p.clearance, s.from, s.to, `gap:${i}`)));
     if (p.pin === 'cones') {
       // Pointes à 45° ; creux décalés du jeu perpendiculairement à la pente (jeu × √2 le long de l'axe).
       const { radius, height } = hingeConeSize(p);
@@ -71,7 +100,7 @@ export const evaluateHinge: FeatureEvaluator<HingeFeature> = (feature, ctx) => {
   if (paramIssues.length > 0) return { status: issue(feature.id, 'error', 'INVALID_PARAMETER', { message: paramIssues[0]!.message }) };
   if (!ctx.shape || !ctx.shapeAnalysis) return { status: issue(feature.id, 'error', 'HINGE_WITHOUT_SOLID') };
   const kernel = ctx.kernel;
-  const { add, remove, last } = hingeShapes(kernel, feature);
+  const { add, remove, last } = hingeShapes(kernel, feature, ctx.shapeAnalysis.bbox ?? null);
   let joined: KernelShape | null = null;
   let tool: KernelShape | null = null;
   try {

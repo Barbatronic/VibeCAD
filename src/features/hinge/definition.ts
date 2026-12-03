@@ -1,12 +1,46 @@
 import { makeHingeFeature } from '../../domain/document';
 import type { HingeFeature, HingeParams } from '../../domain/model';
 import { formatLength, formatNumber } from '../../domain/units';
+import type { MeshData } from '../../geometry/kernel';
 import type { FeatureDefinition, ParamIssue } from '../definition';
 
 /** Longueur de l'axe (mm). */
 export function hingeLength(p: Pick<HingeParams, 'axis'>): number {
   const a = p.axis;
   return a ? Math.hypot(a.end.x - a.start.x, a.end.y - a.start.y, a.end.z - a.start.z) : 0;
+}
+
+type P3 = { x: number; y: number; z: number };
+
+/**
+ * Distance de l'axe à la matière d'une pièce (son maillage, dans son repère) et direction vers le
+ * point le plus proche, perpendiculairement à l'axe, entre ses deux bouts. Les faces créées par
+ * les étapes `ignore` (charnières déjà posées) ne comptent pas. Null si la pièce est vide.
+ */
+export function hingeReach(mesh: MeshData, axis: { start: P3; end: P3 }, ignore: readonly string[] = []): { gap: number; direction: P3 } | null {
+  const d = { x: axis.end.x - axis.start.x, y: axis.end.y - axis.start.y, z: axis.end.z - axis.start.z };
+  const length = Math.hypot(d.x, d.y, d.z);
+  if (length < 1e-9) return null;
+  const k = { x: d.x / length, y: d.y / length, z: d.z / length };
+  const used = new Set<number>();
+  for (const f of mesh.faces) {
+    if (f.tags.length > 0 && f.tags.every((t) => ignore.includes(t.featureId))) continue;
+    for (let i = f.start; i < f.start + f.count; i++) used.add(mesh.indices[i]!);
+  }
+  let best: { gap: number; direction: P3 } | null = null;
+  // Sommets entre les deux bouts de l'axe d'abord ; sinon tous (pièce plus courte que l'axe).
+  for (const strict of [true, false]) {
+    for (const i of used) {
+      const p = { x: mesh.positions[i * 3]! - axis.start.x, y: mesh.positions[i * 3 + 1]! - axis.start.y, z: mesh.positions[i * 3 + 2]! - axis.start.z };
+      const t = p.x * k.x + p.y * k.y + p.z * k.z;
+      if (strict && (t < -1e-6 || t > length + 1e-6)) continue;
+      const r = { x: p.x - t * k.x, y: p.y - t * k.y, z: p.z - t * k.z };
+      const gap = Math.hypot(r.x, r.y, r.z);
+      if (!best || gap < best.gap - 1e-9) best = { gap, direction: gap > 1e-9 ? { x: r.x / gap, y: r.y / gap, z: r.z / gap } : { x: 0, y: 0, z: 0 } };
+    }
+    if (best) break;
+  }
+  return best;
 }
 
 /** Un charnon : de `from` à `to` mm le long de l'axe, depuis son début. */

@@ -543,6 +543,8 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
   // Pendant une opération ou une esquisse, les autres pièces deviennent transparentes : on voit
   // ce que l'on fait sur la pièce en cours.
   const workingPartId = s.mode.kind === 'feature' ? s.mode.draft.partId : s.mode.kind === 'sketch' ? s.mode.session.partId : null;
+  // Charnière : l'arête d'en face se clique sur l'autre pièce, qui reste atténuée (cliquable) au lieu de transparente.
+  const others: 'ghost' | 'dimmed' = s.mode.kind === 'feature' && s.mode.draft.feature.type === 'hinge' ? 'dimmed' : 'ghost';
   // Conception dans l'assemblage : la pièce modifiée seule, entourée des pièces voisines à leur place.
   const context = activeContext(s);
   // Contexte pris d'office : les pièces qui ne sont nulle part dans l'assemblage restent visibles, à leur place de dessin.
@@ -595,7 +597,7 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
       mesh: flat?.mesh ?? d?.mesh ?? null,
       appearance:
         workingPartId && p.id !== workingPartId
-          ? 'ghost'
+          ? others
           : mode === 'sketch'
             ? 'dimmed'
             : // Pièce choisie (clic) : les autres s'estompent.
@@ -621,7 +623,7 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
         mesh: d?.mesh ?? null,
         // Atténuées (cliquables pour poser une esquisse) ; transparentes pendant une opération.
         // Contexte pris d'office : comme les autres pièces de l'onglet (estompées si une pièce est choisie).
-        appearance: workingPartId ? 'ghost' : !context.auto || mode === 'sketch' ? 'dimmed' : mode === 'model' && s.selection?.kind === 'part' ? 'ghost' : 'normal',
+        appearance: workingPartId ? others : !context.auto || mode === 'sketch' ? 'dimmed' : mode === 'model' && s.selection?.kind === 'part' ? 'ghost' : 'normal',
         matrix: leaf.local,
       });
     }
