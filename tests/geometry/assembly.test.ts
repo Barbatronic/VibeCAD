@@ -12,7 +12,7 @@ import { getKernel } from '../helpers/kernel';
 import { buildPlateDocument, setDimension } from '../helpers/plate';
 import { documentForWorker } from '../../src/geometry/protocol';
 import { GeometryService } from '../../src/workers/geometry-service';
-import { translation4 } from '../../src/math/mat4';
+import { invertRigid4, multiply4, translation4 } from '../../src/math/mat4';
 
 let kernel: GeometryKernel;
 beforeAll(async () => {
@@ -196,5 +196,98 @@ describe('assemblage', () => {
     expect(inside.collisions[0]).toMatchObject({ a: 'plaque', b: 'goupille' });
     expect(inside.collisions[0]!.volume).toBeCloseTo(Math.PI * 9 * 5, 3);
     expect(inside.collisions[0]!.mesh.positions.length).toBeGreaterThan(0);
+  });
+});
+
+describe('pièce fixe choisie', () => {
+  /** Plaque et goupille reliées par un pivot (goupille mobile), plaque déplacée et tournée. */
+  function pinned(fixed?: string | null) {
+    const { doc, plateId, pinId } = plateAndPin();
+    const m = meshes(doc);
+    const assembly: Assembly = {
+      instances: [
+        { id: 'i1', partId: plateId, name: 'Plaque', position: { x: 0, y: 0, z: 0 } },
+        { id: 'i2', partId: pinId, name: 'Goupille', position: { x: 80, y: 10, z: 5 }, rotation: { x: 0, y: 0, z: 30 } },
+      ],
+      joints: [
+        {
+          id: 'j1',
+          name: 'Pivot 1',
+          kind: 'revolute',
+          moving: { instanceId: 'i2', lcs: circleLcs(doc, m.get(pinId)!, pinId, 0) },
+          base: { instanceId: 'i1', lcs: circleLcs(doc, m.get(plateId)!, plateId, 5) },
+          flip: false,
+          angle: 25,
+          offset: 2,
+        },
+      ],
+      ...(fixed !== undefined ? { fixed } : {}),
+    };
+    return { placed: solveAssembly(assembly, (id) => m.get(id)), assembly };
+  }
+  /** Place relative de la goupille par rapport à la plaque. */
+  const relative = (p: ReturnType<typeof pinned>['placed']) => {
+    const rel = multiply4(invertRigid4(p.matrices.get('i1')!), p.matrices.get('i2')!);
+    return [{ x: 0, y: 0, z: 0 }, { x: 3, y: 0, z: 0 }, { x: 0, y: 0, z: 4 }].map((q) => {
+      const w = transformPoint4(rel, q);
+      return [w.x, w.y, w.z];
+    });
+  };
+
+  it('fixer la pièce mobile d’une liaison : elle reste à sa place, la référence est placée depuis elle', () => {
+    const usual = pinned();
+    const reversed = pinned('i2');
+    expect(reversed.placed.issues.size).toBe(0);
+    expect(reversed.placed.closingJoints.size).toBe(0);
+    expect(reversed.placed.placedBy.get('i1')).toEqual({ jointId: 'j1', reversed: true });
+    // La goupille reste là où elle est enregistrée.
+    const pin = reversed.placed.matrices.get('i2')!;
+    expect([pin[12], pin[13], pin[14]].map((v) => Math.round(v! * 1e6) / 1e6)).toEqual([80, 10, 5]);
+    // Même liaison, même place relative des deux pièces.
+    const a = relative(usual.placed).flat();
+    const b = relative(reversed.placed).flat();
+    a.forEach((v, i) => expect(b[i]!).toBeCloseTo(v, 6));
+  });
+
+  it('aucune pièce fixe : la chaîne part de la pièce de référence, à sa place', () => {
+    const none = pinned(null);
+    expect(none.placed.issues.size).toBe(0);
+    expect(none.placed.placedBy.get('i2')).toEqual({ jointId: 'j1', reversed: false });
+    const plate = none.placed.matrices.get('i1')!;
+    expect([plate[12], plate[13], plate[14]]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('placement en cache', () => {
+  it('même résultat tant que rien ne change ; recalculé si ce qu’il a lu change', () => {
+    const { doc, plateId, pinId } = plateAndPin();
+    const m = meshes(doc);
+    const pinLcs = circleLcs(doc, m.get(pinId)!, pinId, 0);
+    const plateLcs = circleLcs(doc, m.get(plateId)!, plateId, 5);
+    // La goupille est dans un bloc ; le pivot s'accroche à elle à travers le bloc.
+    const inner: Assembly = { instances: [{ id: 'b1', partId: pinId, name: 'Goupille', position: { x: 0, y: 0, z: 0 } }], joints: [] };
+    const assembly: Assembly = {
+      instances: [
+        { id: 'i1', partId: plateId, name: 'Plaque', position: { x: 0, y: 0, z: 0 } },
+        { id: 'i2', partId: '', subassemblyId: 'sa', name: 'Bloc', position: { x: 50, y: 0, z: 0 } },
+      ],
+      joints: [{ id: 'j1', name: 'Pivot', kind: 'revolute', moving: { instanceId: 'i2', member: ['b1'], lcs: pinLcs }, base: { instanceId: 'i1', lcs: plateLcs }, flip: false, angle: 0, offset: 0 }],
+    };
+    let content = inner;
+    const options = { subassemblyOf: () => content };
+    const first = solveAssembly(assembly, (id) => m.get(id), options);
+    expect(first.issues.size).toBe(0);
+    expect(solveAssembly(assembly, (id) => m.get(id), options)).toBe(first);
+    // Le bloc change de contenu (goupille décalée dans le bloc) : nouveau calcul, bloc replacé.
+    content = { ...inner, instances: [{ ...inner.instances[0]!, position: { x: 7, y: 0, z: 0 } }] };
+    const second = solveAssembly(assembly, (id) => m.get(id), options);
+    expect(second).not.toBe(first);
+    expect(second.matrices.get('i2')![12]).toBeCloseTo(first.matrices.get('i2')![12]! - 7, 6);
+    // Un maillage change (pièce recalculée) : nouveau calcul.
+    const other = new Map(m);
+    other.set(plateId, { ...m.get(plateId)! });
+    expect(solveAssembly(assembly, (id) => other.get(id), options)).not.toBe(second);
+    // Liaison pilotée (animation) : calcul à part, le placement ordinaire reste en cache.
+    expect(solveAssembly(assembly, (id) => m.get(id), { ...options, driver: 'j1' })).not.toBe(second);
   });
 });

@@ -29,8 +29,6 @@ function FileMenu() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const exportOk = useAppState((s) => exportAvailability(s).ok);
-  const canImport = useAppState((s) => allows(s.level, 'import-step'));
-  const canBoard = useAppState((s) => allows(s.level, 'workspace:assembly'));
   const canVersions = useAppState((s) => allows(s.level, 'versions'));
   const tutorialOn = useAppState((s) => s.tutorial !== null);
   const projectName = useAppState((s) => s.doc.name);
@@ -92,7 +90,7 @@ function FileMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        title={`${APP_NAME} — « ${projectName} » : nouveau, ouvrir, enregistrer, importer, exporter ; parcours guidés, aide, préférences`}
+        title={`${APP_NAME} — « ${projectName} » : nouveau, ouvrir, enregistrer, exporter ; parcours guidés, aide, préférences`}
       >
         <span class="brand">
           {/* Logo provisoire (cube) : le chat n'est plus le logo, seulement une mascotte facultative. */}
@@ -115,9 +113,6 @@ function FileMenu() {
           {item('export', 'Enregistrer sous… (fichier)', () => void c.saveAs(), 'Ctrl+Maj+S')}
           {canVersions ? item('branch', 'Versions', () => c.setWorkspace('versions')) : null}
           <div class="menu-sep" role="separator" />
-          {item('import', 'Composants (bibliothèques)…', () => c.openComponents())}
-          {canImport ? item('import', 'Importer un fichier (STEP, STL)…', () => void c.importStep()) : null}
-          {canBoard ? item('import', 'Importer une carte KiCad (dossier du projet)…', () => void c.importKicadBoard()) : null}
           {item('export', 'Exporter… (STEP, 3MF, STL, GLB)', () => c.showExportDialog(), undefined, !exportOk)}
           <div class="menu-sep" role="separator" />
           {item('graduation', tutorialOn ? 'Fermer le parcours guidé' : 'Parcours guidés…', () => (tutorialOn ? c.closeTutorial() : c.startTutorial()))}
@@ -218,7 +213,7 @@ const PART_SECTORS: { name: string; title: string; fold: number; types: FeatureT
   { name: 'Répéter', title: 'répétitions, symétries et déplacements', fold: 1, types: ['pattern', 'mirror', 'move'], main: ['pattern', 'mirror'] },
   // Générateurs : une pièce complète à partir de quelques réglages (pas d'esquisse à dessiner).
   // « Forme » (outil de débutant) reste sortie quand le secteur se regroupe.
-  { name: 'Générer', title: 'formes toutes faites et pièces générées à partir de réglages : engrenages, profilés', fold: 6, types: ['primitive', 'gear', 'beam'], main: ['primitive'] },
+  { name: 'Générer', title: 'formes toutes faites et pièces générées à partir de réglages : engrenages, cannelures de servo, profilés', fold: 6, types: ['primitive', 'gear', 'servo', 'beam'], main: ['primitive'] },
   { name: 'Tôle', title: 'tôlerie et pliage : tôle, bords pliés, plis', fold: 0, types: ['sheet', 'flange', 'fold'], main: ['sheet'] },
 ];
 

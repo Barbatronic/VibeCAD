@@ -5,9 +5,10 @@
  */
 import type { Assembly, AssemblyInstance, AssemblyJoint, EdgeRef, FaceRef, Id, JointCoupling, JointKind, LcsRef, Part, SketchParams } from '../domain/model';
 import { pickFaceReference } from '../features/sketch/support';
+import { fixedInstanceId } from '../domain/document';
 import type { FaceTag, MeshData, StepBlock, StepComponent } from '../geometry/kernel';
 import { frameToWorld, type Frame3D } from '../math/frame';
-import { flipX4, frameFromAxis, frameMatrix4, invertRigid4, multiply4, rotationX4, rotationXYZ4, rotationZ4, translation4, type Mat4 } from '../math/mat4';
+import { flipX4, frameFromAxis, identity4, frameMatrix4, invertRigid4, multiply4, rotationX4, rotationXYZ4, rotationZ4, translation4, type Mat4 } from '../math/mat4';
 import { cross3, dot3, length3, scale3, sub3, type Vec3 } from '../math/vec';
 import { edgeRefFromPick } from './edges';
 
@@ -192,6 +193,11 @@ export interface AssemblyPlacement {
   solvedValues: Map<Id, JointValues>;
   /** Liaisons qui referment une boucle (une pièce tenue par deux chemins). */
   closingJoints: Set<Id>;
+  /**
+   * Pièce placée par une liaison → cette liaison ; `reversed` : la liaison est parcourue de la
+   * pièce mobile vers la pièce de référence (c'est la référence qui est placée).
+   */
+  placedBy: Map<Id, { jointId: Id; reversed: boolean }>;
 }
 
 function worldFrame(m: Mat4, f: Frame3D): Frame3D {
@@ -286,11 +292,17 @@ function transformFrame(m: Mat4, f: Frame3D): Frame3D {
  * Contenu d'un bloc inséré, tel qu'il est placé à cette insertion : pour un bloc souple, ses
  * liaisons internes prennent les réglages propres à l'insertion.
  */
+const flexibleContent = new WeakMap<AssemblyInstance, { content: Assembly; result: Assembly }>();
 export function blockContent(inst: AssemblyInstance, options: SolveOptions): Assembly | undefined {
   const content = inst.subassemblyId ? options.subassemblyOf?.(inst.subassemblyId) : undefined;
   if (!content || !inst.flexible || !inst.jointValues) return content;
+  // Même objet tant que le bloc et l'insertion sont inchangés (le calcul du bloc reste en cache).
+  const known = flexibleContent.get(inst);
+  if (known?.content === content) return known.result;
   const values = inst.jointValues;
-  return { ...content, joints: content.joints.map((j) => (values[j.id] ? { ...j, angle: values[j.id]!.angle, offset: values[j.id]!.offset } : j)) };
+  const result = { ...content, joints: content.joints.map((j) => (values[j.id] ? { ...j, angle: values[j.id]!.angle, offset: values[j.id]!.offset } : j)) };
+  flexibleContent.set(inst, { content, result });
+  return result;
 }
 
 /**
@@ -339,7 +351,59 @@ export function endPart(
   return r ? { partId: r.partId, matrix: r.matrix } : null;
 }
 
+/**
+ * Ce qu'un calcul a lu : maillage ou esquisses d'une pièce, contenu d'un sous-assemblage. Le
+ * résultat reste valable tant que chacune de ces lectures rend le même objet (tout est immuable).
+ */
+type SolveDep = { kind: 'mesh' | 'sketches' | 'sub'; id: Id; value: unknown };
+const solveCache = new WeakMap<Assembly, { key: string; deps: SolveDep[]; result: AssemblyPlacement }[]>();
+/** Résultats gardés par assemblage (réglages pilotés différents : animation, scénario…). */
+const SOLVE_CACHE_SIZE = 4;
+
+function readDep(d: SolveDep, meshOf: (partId: Id) => MeshData | null | undefined, options: SolveOptions): unknown {
+  return d.kind === 'mesh' ? meshOf(d.id) : d.kind === 'sketches' ? options.sketchesOf?.(d.id) : options.subassemblyOf?.(d.id);
+}
+
+/**
+ * Place toutes les pièces insérées (voir `solveAssemblyNow`), avec un cache : la vue, les
+ * panneaux et les outils redemandent le même placement à chaque affichage, et un assemblage
+ * fait de sous-assemblages imbriqués recalcule chaque bloc pour chaque liaison qui s'y accroche.
+ * Le résultat est rendu tel quel tant que l'assemblage (même objet) et tout ce que le calcul a
+ * lu (maillages, esquisses, contenus des blocs) sont inchangés. Il ne doit pas être modifié.
+ */
 export function solveAssembly(
+  assembly: Assembly,
+  meshOf: (partId: Id) => MeshData | null | undefined,
+  options: SolveOptions = {},
+  depth = 0,
+): AssemblyPlacement {
+  const key = `${depth}|${options.driver ?? ''}|${(options.drivers ?? []).join(',')}|${options.sketchesOf ? 1 : 0}${options.subassemblyOf ? 1 : 0}`;
+  const entries = solveCache.get(assembly) ?? [];
+  // Vérifier une entrée relit ses dépendances par les fonctions reçues : un calcul englobant qui
+  // les suit les enregistre ainsi aussi.
+  const hit = entries.find((e) => e.key === key && e.deps.every((d) => readDep(d, meshOf, options) === d.value));
+  if (hit) return hit.result;
+  const deps: SolveDep[] = [];
+  const seen = new Set<string>();
+  const track = <T,>(kind: SolveDep['kind'], id: Id, value: T): T => {
+    if (!seen.has(`${kind}:${id}`)) {
+      seen.add(`${kind}:${id}`);
+      deps.push({ kind, id, value });
+    }
+    return value;
+  };
+  const trackedMeshOf = (partId: Id) => track('mesh', partId, meshOf(partId));
+  const tracked: SolveOptions = {
+    ...options,
+    ...(options.sketchesOf ? { sketchesOf: (partId: Id) => track('sketches', partId, options.sketchesOf!(partId)) } : {}),
+    ...(options.subassemblyOf ? { subassemblyOf: (id: Id) => track('sub', id, options.subassemblyOf!(id)) } : {}),
+  };
+  const result = solveAssemblyNow(assembly, trackedMeshOf, tracked, depth);
+  solveCache.set(assembly, [{ key, deps, result }, ...entries.filter((e) => e.key !== key)].slice(0, SOLVE_CACHE_SIZE));
+  return result;
+}
+
+function solveAssemblyNow(
   assembly: Assembly,
   meshOf: (partId: Id) => MeshData | null | undefined,
   options: SolveOptions = {},
@@ -349,7 +413,7 @@ export function solveAssembly(
   const issues = new Map<Id, JointIssue>();
   const solvedValues = new Map<Id, JointValues>();
   const instance = new Map(assembly.instances.map((i) => [i.id, i]));
-  const fixed = assembly.instances[0];
+  const fixedId = fixedInstanceId(assembly);
 
   // Repères locaux de chaque liaison (calculés une fois).
   const frames = new Map<Id, { bf: Frame3D; mf: Frame3D }>();
@@ -368,41 +432,40 @@ export function solveAssembly(
     else issues.set(j.id, 'LCS_LOST');
   }
 
-  // Arbre : la première liaison qui tient une pièce la place ; les autres referment une boucle.
-  const held = new Set<Id>(fixed ? [fixed.id] : []);
-  const tree: AssemblyJoint[] = [];
-  const closing: AssemblyJoint[] = [];
-  for (const j of assembly.joints) {
-    if (!frames.has(j.id)) continue;
-    if (held.has(j.moving.instanceId)) closing.push(j);
-    else {
-      held.add(j.moving.instanceId);
-      tree.push(j);
-    }
-  }
-  // Ordre de placement : de proche en proche depuis la pièce fixe ; les chaînes qui ne
-  // rejoignent rien de fixe partent de la position enregistrée de leur pièce de référence.
-  const placed = new Set<Id>(fixed ? [fixed.id] : []);
-  const order: AssemblyJoint[] = [];
-  const rest = [...tree];
-  while (rest.length > 0) {
-    let k = rest.findIndex((j) => placed.has(j.base.instanceId));
+  // Arbre, de proche en proche depuis la pièce fixe : une liaison qui relie une pièce placée à une
+  // pièce qui ne l'est pas place cette dernière, dans un sens ou dans l'autre (la pièce fixe peut
+  // être l'extrémité « mobile » d'une liaison : c'est alors la pièce de référence qui est placée
+  // depuis elle). Les chaînes qui ne rejoignent rien de fixe partent de la place enregistrée de la
+  // pièce de référence de leur première liaison. Une liaison entre deux pièces déjà placées
+  // referme une boucle.
+  const placedSet = new Set<Id>(fixedId ? [fixedId] : []);
+  const order: { joint: AssemblyJoint; reversed: boolean }[] = [];
+  const pending = assembly.joints.filter((j) => frames.has(j.id));
+  for (;;) {
+    let k = pending.findIndex((j) => placedSet.has(j.base.instanceId) !== placedSet.has(j.moving.instanceId));
     if (k < 0) {
-      k = 0;
-      placed.add(rest[0]!.base.instanceId);
+      k = pending.findIndex((j) => !placedSet.has(j.base.instanceId) && !placedSet.has(j.moving.instanceId));
+      if (k < 0) break;
+      placedSet.add(pending[k]!.base.instanceId);
     }
-    const j = rest.splice(k, 1)[0]!;
-    placed.add(j.moving.instanceId);
-    order.push(j);
+    const j = pending.splice(k, 1)[0]!;
+    const reversed = !placedSet.has(j.base.instanceId);
+    placedSet.add(reversed ? j.base.instanceId : j.moving.instanceId);
+    order.push({ joint: j, reversed });
   }
+  const tree = order.map((o) => o.joint);
+  const closing = pending;
+  const placedBy = new Map<Id, { jointId: Id; reversed: boolean }>(order.map((o) => [o.reversed ? o.joint.base.instanceId : o.joint.moving.instanceId, { jointId: o.joint.id, reversed: o.reversed }]));
 
   const place = (values: Map<Id, JointValues>): Map<Id, Mat4> => {
     const matrices = new Map<Id, Mat4>();
     for (const i of assembly.instances) matrices.set(i.id, instanceMatrix(i));
-    for (const j of order) {
+    for (const { joint: j, reversed } of order) {
       const f = frames.get(j.id)!;
       const v = values.get(j.id) ?? valuesOf(j);
-      matrices.set(j.moving.instanceId, jointMatrix({ ...j, ...v }, matrices.get(j.base.instanceId)!, f.bf, f.mf));
+      if (!reversed) matrices.set(j.moving.instanceId, jointMatrix({ ...j, ...v }, matrices.get(j.base.instanceId)!, f.bf, f.mf));
+      // Sens inverse : la pièce de référence est placée depuis la mobile (mobile = référence × rel).
+      else matrices.set(j.base.instanceId, multiply4(matrices.get(j.moving.instanceId)!, invertRigid4(jointMatrix({ ...j, ...v }, identity4(), f.bf, f.mf))));
     }
     return matrices;
   };
@@ -532,7 +595,7 @@ export function solveAssembly(
     const f = frames.get(j.id)!;
     jointFrames.set(j.id, { base: worldFrame(matrices.get(j.base.instanceId)!, f.bf), moving: worldFrame(matrices.get(j.moving.instanceId)!, f.mf) });
   }
-  return { matrices, jointFrames, issues, solvedValues, closingJoints: new Set(closing.map((j) => j.id)) };
+  return { matrices, jointFrames, issues, solvedValues, closingJoints: new Set(closing.map((j) => j.id)), placedBy };
 }
 
 /** Centre et taille (diagonale) de la boîte d'un maillage, dans le repère de la pièce. */
@@ -574,9 +637,14 @@ export function explodeOffsets(
   const offsets = new Map<Id, Vec3>();
   const zero = { x: 0, y: 0, z: 0 };
   if (factor <= 0) return offsets;
-  const fixed = assembly.instances[0]?.id;
-  const holder = new Map<Id, AssemblyJoint>();
-  for (const j of assembly.joints) if (!holder.has(j.moving.instanceId) && placement.jointFrames.has(j.id)) holder.set(j.moving.instanceId, j);
+  const fixed = fixedInstanceId(assembly);
+  // Liaison qui place chaque pièce (dans un sens ou dans l'autre) : la pièce s'écarte de celle d'où elle est placée.
+  const holder = new Map<Id, { from: Id; axis: Vec3 }>();
+  for (const [id, by] of placement.placedBy) {
+    const j = assembly.joints.find((x) => x.id === by.jointId);
+    const f = j && placement.jointFrames.get(j.id);
+    if (j && f) holder.set(id, by.reversed ? { from: j.moving.instanceId, axis: f.moving.normal } : { from: j.base.instanceId, axis: f.base.normal });
+  }
   // Bloc (sous-assemblage) : boîte de ses pièces, dans le monde.
   const blockBox = (id: Id): { center: Vec3; size: number } | null => {
     const own = leaves.filter((l) => l.instanceId === id);
@@ -628,8 +696,8 @@ export function explodeOffsets(
     const size = box(id)?.size ?? 0;
     let out: Vec3;
     if (j) {
-      const axis = placement.jointFrames.get(j.id)!.base.normal;
-      const base = offsetOf(j.base.instanceId);
+      const axis = j.axis;
+      const base = offsetOf(j.from);
       out = { x: base.x + axis.x * size * factor, y: base.y + axis.y * size * factor, z: base.z + axis.z * size * factor };
     } else {
       const c = worldCenter(id);

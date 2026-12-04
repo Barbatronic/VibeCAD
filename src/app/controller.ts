@@ -14,7 +14,9 @@ import {
   updateFastener,
   removeFasteners,
   insertFeatureAfter,
+  fixedInstanceId,
   removeInstance,
+  setFixedInstance,
   removeJoint,
   addCoupling,
   updateCoupling,
@@ -43,9 +45,24 @@ import {
   updateFeature,
 } from '../domain/document';
 import { renderSettings, storedRender, type RenderSettings } from '../domain/render';
-import { addIndependentCopy, addLinkedCopy, createEnsemble, dissolveEnsemble, ensembleOf, movePartToEnsemble, partIsJointed, renameEnsemble } from '../domain/ensembles';
+import {
+  addIndependentCopy,
+  addLinkedCopy,
+  createEnsemble,
+  dissolveEnsemble,
+  ensembleInsertions,
+  ensembleIsJointed,
+  ensembleOf,
+  ensembleParent,
+  ensembleParts,
+  moveEnsembleTo,
+  movePartToEnsemble,
+  partIsJointed,
+  renameEnsemble,
+  wrapEnsemble,
+} from '../domain/ensembles';
 import { addFolder, folderList, removeFolder, renameFolder, setFolderVisible, setPartFolder } from '../domain/folders';
-import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, Part, PartComponent } from '../domain/model';
+import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, Part, PartComponent } from '../domain/model';
 import { ASSEMBLY_STUDY } from '../domain/model';
 import { expressionNames, formatArea, formatLength, formatNumber, formatVolume, PARAMETER_NAME, setParameterScope } from '../domain/units';
 import { applyParameters, parameterUses, renameParameterUses, resolveParameters } from '../features/parameters';
@@ -53,6 +70,7 @@ import type { FeatureDefinition, ToolInput } from '../features/definition';
 import type { FeatureDraft, FieldUpdate } from '../features/panel-types';
 import { FEATURE_DEFINITIONS, featureDependencies } from '../features/registry';
 import { moveDefinition } from '../features/move/definition';
+import { servoTargetInSketch } from '../features/servo/definition';
 import { pickFaceReference } from '../features/sketch/support';
 import type { GeometryClient } from '../geometry/client';
 import type { ExportPlacement, MeasureTarget, PartResult, VariantZone } from '../geometry/protocol';
@@ -83,7 +101,7 @@ import { add3, cross3, dot3, normalize3, scale3, sub3, type Vec3 } from '../math
 import { projectableGeometry, type ProjectableGeometry } from './projection';
 import { externalParts } from '../features/sketch/definition';
 import { DISPLAY_STYLES, type DisplayStyle } from '../viewport/part-meshes';
-import { importProjectAsSubassembly } from '../io/import-subassembly';
+import { importProject, importProjectAsSubassembly } from '../io/import-subassembly';
 import { addSubassembly, addSubassemblyInstance, closedDocument, openSubassembly, removeSubassembly, renameSubassembly, subassemblyContains, subassemblyContent, subassemblyList, subassemblyUses } from '../domain/subassemblies';
 import { amsSlots, fabricationSettings, formatSeriesValue, newLaserMaterial, newPlate, printableParts, printLayout, selectedPlate, seriesMark, seriesValues, variantKey, type PrintLayout } from './fabrication';
 import { findPlanarFace, laserLayout, optimizedPlacements, placementWarnings, type LaserLayout } from './laser';
@@ -151,6 +169,33 @@ export class AppController {
   private readonly autosave: AutosaveScheduler | null;
   private toastId = 1;
   private evalSeq = 0;
+  /**
+   * Ouverture d'un projet qui n'avance plus (barre d'avancement immobile) : au-delà de ce délai,
+   * on propose de recharger la page. Modifiable pour les tests.
+   */
+  openingStallMs = 30_000;
+  private openingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * (Re)lance la surveillance de l'ouverture en cours. Si l'avancement est le même au bout du
+   * délai, le calcul ne répond sans doute plus (en général : page restée sur une version
+   * précédente pendant une mise à jour) ; un message propose de recharger la page.
+   */
+  private watchOpening(): void {
+    if (this.openingTimer) clearTimeout(this.openingTimer);
+    this.openingTimer = null;
+    const watched = this.state.opening;
+    if (!watched) return;
+    this.openingTimer = setTimeout(() => {
+      this.openingTimer = null;
+      const now = this.state.opening;
+      if (!now || now.name !== watched.name || now.progress !== watched.progress) return;
+      this.toast('error', `L’ouverture de « ${now.name} » n’avance plus. Si VibeCAD vient d’être mis à jour, recharger la page la débloque (le projet est conservé).`, {
+        actionLabel: 'Recharger la page',
+        action: () => applyUpdate(),
+      });
+    }, this.openingStallMs);
+  }
   private previewSeq = 0;
   private fitPending = true;
   /** Nouvelle esquisse en cours de création (pas encore dans le document). */
@@ -543,12 +588,21 @@ export class AppController {
 
   /** Insère la pièce dans l'assemblage dès que son volume est calculé. */
   private async insertWhenComputed(partId: Id, timeout = 30_000): Promise<void> {
-    const start = Date.now();
-    while (Date.now() - start < timeout) {
-      if ((this.state.display[partId]?.result.analysis?.solidCount ?? 0) > 0) return this.insertInstance(partId);
-      await new Promise((r) => setTimeout(r, 100));
+    // La pose d'office (`placeMissingParts`) laisse cette pièce de côté : sinon elle serait posée deux fois.
+    this.insertPending.add(partId);
+    try {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        if ((this.state.display[partId]?.result.analysis?.solidCount ?? 0) > 0) return this.insertInstance(partId);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    } finally {
+      this.insertPending.delete(partId);
     }
   }
+
+  /** Pièces dont l'insertion dans l'assemblage attend la fin de leur calcul. */
+  private readonly insertPending = new Set<Id>();
 
   // ----- Collisions de l'assemblage
 
@@ -921,6 +975,7 @@ export class AppController {
       },
     });
     this.fitPending = true;
+    this.watchOpening();
     void this.deps.projects?.setSetting('lastProjectId', doc.id).catch(() => undefined);
     void this.evaluate();
     if (meta.dirty) this.autosave?.schedule(doc, meta.savedAt);
@@ -968,7 +1023,10 @@ export class AppController {
     const onProgress = this.state.opening
       ? (progress: number) => {
           const o = this.state.opening;
-          if (o && seq === this.evalSeq) this.set({ opening: { ...o, progress } });
+          if (o && seq === this.evalSeq) {
+            this.set({ opening: { ...o, progress } });
+            this.watchOpening();
+          }
         }
       : undefined;
     try {
@@ -1310,6 +1368,31 @@ export class AppController {
     this.commit(doc, name ? `Ranger « ${part.name} » dans l’ensemble « ${name} »` : `Sortir « ${part.name} » de son ensemble`);
   }
 
+  /** Range un ensemble dans un autre, ou le remet dans l'assemblage principal (`null`), sans le déplacer. */
+  moveEnsembleTo(subId: Id, target: Id | null): void {
+    const list = subassemblyList(this.state.doc);
+    const sub = list.find((s) => s.id === subId);
+    if (!sub || ensembleParent(this.state.doc, subId) === target) return;
+    if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
+    if (target && subassemblyContains(this.state.doc, subId, target)) return this.explain('Un ensemble ne peut pas se ranger dans lui-même, ni dans un ensemble qu’il contient.');
+    if (ensembleIsJointed(this.state.doc, subId)) return this.explain(`« ${sub.name} » porte des liaisons ou de la visserie : retirez-les d’abord en mode Assembler.`);
+    const doc = this.keepOpenLevel(moveEnsembleTo(this.state.doc, subId, target));
+    if (doc === this.state.doc) return;
+    const name = list.find((s) => s.id === target)?.name;
+    this.commit(doc, name ? `Ranger l’ensemble « ${sub.name} » dans « ${name} »` : `Sortir l’ensemble « ${sub.name} » de son ensemble`, { assemblySelection: null });
+  }
+
+  /** Crée un ensemble qui contient celui-ci, à sa place ; rend son identifiant. */
+  wrapEnsemble(subId: Id): Id | null {
+    const sub = subassemblyList(this.state.doc).find((s) => s.id === subId);
+    if (!sub) return null;
+    if (this.state.mode.kind !== 'model') return (this.explain('Terminez d’abord l’opération en cours.'), null);
+    if (ensembleIsJointed(this.state.doc, subId)) return (this.explain(`« ${sub.name} » porte des liaisons ou de la visserie : retirez-les d’abord en mode Assembler.`), null);
+    const r = wrapEnsemble(this.state.doc, subId);
+    this.commit(this.keepOpenLevel(r.doc), 'Nouvel ensemble', { assemblySelection: null });
+    return r.id;
+  }
+
   renameEnsemble(subId: Id, name: string): void {
     const clean = name.trim();
     if (!clean) return;
@@ -1322,8 +1405,12 @@ export class AppController {
     const sub = subassemblyList(this.state.doc).find((s) => s.id === subId);
     if (!sub) return;
     if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
-    const users = subassemblyUses(this.state.doc, subId).filter((u) => u !== 'l’assemblage principal');
-    if (users.length) return this.explain(`« ${sub.name} » est inséré dans ${users.join(', ')} : retirez-le d’abord de là.`);
+    // Inséré ailleurs que là où il est rangé : son contenu n'aurait pas de place unique.
+    const closed = closedDocument(this.state.doc);
+    const parent = ensembleParent(closed, subId);
+    const elsewhere = [...new Set(ensembleInsertions(closed, subId).filter((b) => b.container !== parent).map((b) => b.container))];
+    const names = elsewhere.map((id) => (id ? `« ${subassemblyList(closed).find((s) => s.id === id)?.name ?? '?'} »` : 'l’assemblage principal'));
+    if (names.length) return this.explain(`« ${sub.name} » est aussi inséré dans ${names.join(', ')} : retirez-le d’abord de là.`);
     this.commit(dissolveEnsemble(this.state.doc, subId), `Défaire l’ensemble « ${sub.name} »`, { assemblySelection: null });
     if (sub.joints.length) this.toast('info', `Ensemble « ${sub.name} » défait : ses liaisons internes sont perdues.`, { actionLabel: 'Annuler', action: () => this.undo() });
   }
@@ -1380,7 +1467,7 @@ export class AppController {
   toggleEnsembleVisible(subId: Id): void {
     const sub = subassemblyList(this.state.doc).find((s) => s.id === subId);
     if (!sub) return;
-    const ids = new Set(sub.instances.map((i) => i.partId));
+    const ids = ensembleParts(this.state.doc, subId);
     const parts = this.state.doc.parts.filter((p) => ids.has(p.id));
     if (parts.length === 0) return;
     const show = parts.some((p) => !p.visible);
@@ -1882,10 +1969,18 @@ export class AppController {
     } else {
       // Arête déjà sélectionnée dans la vue : elle devient la première arête de l'opération.
       const mesh = this.state.display[part.id]?.mesh;
-      const pick = sel?.kind === 'edge' && mesh ? edgeRefFromPick(mesh, sel.index, part, null) : null;
+      // Cannelure de servo : seulement un bord rond.
+      const round = type !== 'servo' || (sel?.kind === 'edge' && mesh?.edges[sel.index]?.curve === 'circle');
+      const pick = sel?.kind === 'edge' && mesh && round ? edgeRefFromPick(mesh, sel.index, part, null) : null;
       input = { kind: 'edges', edges: pick?.kind === 'ref' ? [pick.ref] : [] };
     }
-    const feature = tool.create(this.state.doc, part, input, { sketchFrame, partBounds: result?.analysis?.bbox ?? null });
+    let feature = tool.create(this.state.doc, part, input, { sketchFrame, partBounds: result?.analysis?.bbox ?? null });
+    // Cannelure de servo lancée avec une esquisse sélectionnée : centrée sur son cercle ou son point.
+    if (feature.type === 'servo' && input.kind === 'edges' && input.edges.length === 0 && sel?.kind === 'feature') {
+      const sketch = part.features.find((f) => f.id === sel.featureId);
+      const target = sketch?.type === 'sketch' ? servoTargetInSketch(sketch) : null;
+      if (target) feature = { ...feature, params: { ...feature.params, target } };
+    }
     this.openDraft({ partId: part.id, isNew: true, feature, fields: tool.initialFields(feature), errors: {} });
   }
 
@@ -1911,6 +2006,7 @@ export class AppController {
     if (feature.type === 'plane') return this.pickDatumPlane(pick, feature);
     if (feature.type === 'revolve' && draft.fields.pick === 'axis') return this.pickRevolveAxis(pick, feature);
     if (feature.type === 'axis') return this.pickDatumAxis(pick, feature);
+    if (feature.type === 'servo') return this.pickServoEdge(pick, feature);
     if (feature.type === 'draft') return this.pickDraftFace(pick, feature);
     if (feature.type === 'extrude') return this.pickExtrudeUpTo(pick, feature);
     if (feature.type === 'shell') return this.pickShellFace(pick, feature);
@@ -2139,6 +2235,21 @@ export class AppController {
     const r = edgeRefFromPick(mesh, pick.index, part, feature.id);
     if (r.kind !== 'ref') return this.explain(r.kind === 'invalid' ? r.reason : 'Choisissez une arête de la pièce.');
     this.updateDraft(() => ({ ...feature, params: { ...feature.params, kind: 'edge', edge: r.ref } }));
+  }
+
+  /** Clic dans la vue pendant l'édition d'une cannelure de servo : le bord rond cliqué la centre. */
+  private pickServoEdge(pick: ModelPick, feature: ServoFeature): void {
+    const mode = this.state.mode;
+    if (mode.kind !== 'feature') return;
+    if (pick.partId !== mode.draft.partId) return this.explain('Choisissez un bord rond de la pièce en cours de modification.');
+    if (pick.kind !== 'edge') return this.explain('Cliquez le bord rond (une arête circulaire) d’un bossage ou d’un trou : la cannelure se centre dessus.');
+    const mesh = this.displayedMesh(pick.partId);
+    const part = findPart(this.state.doc, pick.partId);
+    if (!mesh || !part) return;
+    if (mesh.edges[pick.index]?.curve !== 'circle') return this.explain('Cette arête n’est pas ronde : cliquez le bord circulaire d’un bossage ou d’un trou.');
+    const r = edgeRefFromPick(mesh, pick.index, part, feature.id);
+    if (r.kind !== 'ref') return this.explain(r.kind === 'invalid' ? r.reason : 'Choisissez un bord de la pièce, pas de la cannelure elle-même.');
+    this.updateDraft(() => ({ ...feature, params: { ...feature.params, target: { kind: 'edge', edge: r.ref } } }));
   }
 
   /** Clic dans la vue pendant l'édition d'une répétition : l'arête cliquée devient la direction ou l'axe. */
@@ -3374,6 +3485,10 @@ export class AppController {
     lastDelta: number;
     /** Appui plan : point attrapé sur le plan, glissement de départ et axes du plan. */
     slide?: { p0: Vec3; x0: number; y0: number; x: Vec3; y: Vec3 };
+    /** −1 : la pièce attrapée est la référence de sa liaison (placée depuis la mobile) : le réglage va en sens inverse. */
+    sign: 1 | -1;
+    /** Pièce attrapée (pour le nom de l'action). */
+    instanceId: Id;
   } | null = null;
 
   setWorkspace(workspace: Workspace): void {
@@ -3449,7 +3564,7 @@ export class AppController {
     if (s.doc.editingSubassembly) return false;
     const placed = new Set<Id>();
     for (const a of [s.doc.assembly, ...(s.doc.subassemblies ?? [])]) for (const i of a?.instances ?? []) if (i.partId) placed.add(i.partId);
-    const missing = s.doc.parts.filter((p) => !placed.has(p.id) && (s.display[p.id]?.result.analysis?.solidCount ?? 0) > 0);
+    const missing = s.doc.parts.filter((p) => !placed.has(p.id) && !this.insertPending.has(p.id) && (s.display[p.id]?.result.analysis?.solidCount ?? 0) > 0);
     if (missing.length === 0) return false;
     const existing = s.doc.assembly?.instances.length ?? 0;
     let doc = s.doc;
@@ -4434,15 +4549,24 @@ export class AppController {
   /** Disposition actuelle des pièces à découper au laser. */
   laserLayout(): LaserLayout {
     const s = this.state;
+    // La disposition ne dépend que du projet et des maillages. L'atelier la demande à chaque rendu,
+    // depuis plusieurs composants, et l'imbrication autour de pièces placées à la main coûte cher
+    // sur des pièces très ajourées : on garde le dernier calcul tant que rien de cela n'a changé.
+    const memo = this.laserLayoutMemo;
+    if (memo && memo.doc === s.doc && memo.display === s.display) return memo.layout;
     // Tôle pliée : on découpe son développé (la tôle à plat), avec ses lignes de pli.
-    return laserLayout(
+    const layout = laserLayout(
       this.fabrication().laser,
       s.doc.parts,
       (id) => s.display[id]?.result.flat?.mesh ?? s.display[id]?.mesh,
       (id) => s.display[id]?.result.flat?.bends.flatMap((b) => b.lines.map((l) => ({ point: l.point, dir: l.dir, angle: b.angle }))),
       (id) => this.engravingsOf(id),
     );
+    this.laserLayoutMemo = { doc: s.doc, display: s.display, layout };
+    return layout;
   }
+
+  private laserLayoutMemo: { doc: CadDocument; display: AppState['display']; layout: LaserLayout } | null = null;
 
   /** Dessins des opérations Gravure d'une pièce, en 3D (pas sur une tôle dépliée). */
   private engravingsOf(partId: Id): Engraving[] {
@@ -5175,6 +5299,46 @@ export class AppController {
     this.toast('success', `« ${r.name} » est maintenant un sous-assemblage (${r.parts} pièce${r.parts > 1 ? 's' : ''} ajoutée${r.parts > 1 ? 's' : ''}) : insérez-le avec « Insérer ▾ ».`, r.warnings.length ? { detail: r.warnings.join('\n') } : {});
   }
 
+  /**
+   * Importe un autre projet `.vibecad` dans celui-ci (menu Fichier) : une pièce seule arrive comme
+   * une pièce ; plusieurs pièces forment un ensemble au nom du projet, posé dans l'assemblage.
+   */
+  async importProjectFile(): Promise<void> {
+    if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
+    const file = await pickFile(`${NATIVE_EXTENSION},application/json`);
+    if (!file) return;
+    // Projet tout neuf : sa pièce vide de départ laisse la place au projet importé.
+    let base = this.state.doc;
+    const lone = base.parts.length === 1 ? base.parts[0]! : null;
+    if (lone && lone.features.length === 0 && !base.assembly?.instances.length && !base.subassemblies?.length) base = { ...base, parts: [] };
+    const r = importProject(base, await file.text(), file.name);
+    if (!r.ok) return this.set({ dialog: { kind: 'problem', title: 'Import impossible', message: r.error, details: [] } });
+    const detail = r.warnings.length ? { detail: r.warnings.join('\n') } : {};
+    // Une pièce seule : posée d'office dans l'assemblage une fois calculée, là où elle a été dessinée.
+    if (r.kind === 'part') {
+      this.fitPending = true;
+      this.commit(r.doc, `Importer « ${r.name} »`, { activePartId: r.partId, selection: { kind: 'part', partId: r.partId } });
+      return this.toast('success', `« ${r.name} » ajouté au projet.`, detail);
+    }
+    // Ensemble : à l'origine dans un assemblage vide, sinon à droite de ce qui est déjà posé.
+    const first = !r.doc.assembly?.instances.length;
+    const placed = addSubassemblyInstance(r.doc, r.subassemblyId, first ? { x: 0, y: 0, z: 0 } : { x: this.freeAssemblyX(), y: 0, z: 0 });
+    const firstPart = r.doc.parts[r.doc.parts.length - r.parts]!.id;
+    this.fitPending = true;
+    this.commit(placed.doc, `Importer « ${r.name} »`, { activePartId: firstPart, selection: null });
+    this.toast('success', `« ${r.name} » importé comme ensemble (${r.parts} pièce${r.parts > 1 ? 's' : ''}).`, detail);
+  }
+
+  /** Abscisse libre à droite des pièces déjà posées dans l'assemblage ouvert. */
+  private freeAssemblyX(): number {
+    let x = 0;
+    for (const leaf of this.assemblyLeaves()) {
+      const bbox = this.state.display[leaf.partId]?.result.analysis?.bbox;
+      if (bbox) x = Math.max(x, leaf.matrix[12]! + bbox.max.x + 20);
+    }
+    return x;
+  }
+
   /** Insère un sous-assemblage comme un bloc rigide dans l'assemblage ouvert. */
   insertSubassembly(id: Id): void {
     const s = this.state;
@@ -5183,11 +5347,7 @@ export class AppController {
     const content = subassemblyContent(s.doc, id);
     if (!content?.instances.length) return this.explain('Ce sous-assemblage est vide : ouvrez-le et insérez-y des pièces d’abord.');
     // Posé à droite de ce qui est déjà inséré, en attendant une liaison.
-    let x = 0;
-    for (const leaf of this.assemblyLeaves()) {
-      const bbox = s.display[leaf.partId]?.result.analysis?.bbox;
-      if (bbox) x = Math.max(x, leaf.matrix[12]! + bbox.max.x + 20);
-    }
+    const x = this.freeAssemblyX();
     const first = !s.doc.assembly?.instances.length;
     const r = addSubassemblyInstance(s.doc, id, first ? { x: 0, y: 0, z: 0 } : { x, y: 0, z: 0 });
     const name = r.doc.assembly!.instances.find((i) => i.id === r.instanceId)!.name;
@@ -5278,11 +5438,11 @@ export class AppController {
       return this.explain(inst.subassemblyId ? 'Ce sous-assemblage est un seul bloc : choisissez un repère sur une autre pièce ou un autre bloc.' : 'Choisissez un repère sur une autre pièce : la pièce de référence.');
     }
     // La pièce fixe ne bouge jamais : si elle a été choisie en premier, les rôles sont échangés.
-    const fixedId = s.doc.assembly!.instances[0]!.id;
-    // Pièces déjà tenues (la fixe, et celles placées par une liaison). Si la pièce choisie en
-    // premier l'est déjà et pas l'autre, les rôles sont échangés ; si les deux le sont, la
-    // nouvelle liaison referme une boucle (quadrilatère articulé…) : le solveur la satisfait.
-    const held = new Set([fixedId, ...s.doc.assembly!.joints.map((j) => j.moving.instanceId)]);
+    const fixedId = fixedInstanceId(s.doc.assembly);
+    // Pièces déjà tenues (la fixe, et celles placées par une liaison, dans un sens ou dans
+    // l'autre). Si la pièce choisie en premier l'est déjà et pas l'autre, les rôles sont échangés ;
+    // si les deux le sont, la nouvelle liaison referme une boucle (quadrilatère articulé…).
+    const held = new Set<Id>([...(fixedId ? [fixedId] : []), ...(this.assemblyPlacement()?.placedBy.keys() ?? [])]);
     const swap = mode.moving.instanceId === fixedId || (held.has(mode.moving.instanceId) && !held.has(end.instanceId));
     const [moving, base] = swap ? [end, mode.moving] : [mode.moving, end];
     const closesLoop = held.has(moving.instanceId);
@@ -5803,6 +5963,15 @@ export class AppController {
     this.commit(removeCoupling(this.state.doc, id), 'Supprimer un engrenage', { assemblySelection: null });
   }
 
+  /** Choisit la pièce fixe de l'assemblage ouvert, ou aucune (`null`). */
+  setFixedInstance(instanceId: Id | null): void {
+    const a = this.state.doc.assembly;
+    if (!a || fixedInstanceId(a) === instanceId) return;
+    const name = instanceId ? a.instances.find((i) => i.id === instanceId)?.name : null;
+    if (instanceId && !name) return;
+    this.commit(this.settleLoops(setFixedInstance(this.state.doc, instanceId)), name ? `Rendre « ${name} » fixe` : 'Aucune pièce fixe');
+  }
+
   removeJoint(jointId: Id): void {
     this.commit(removeJoint(this.state.doc, jointId), 'Supprimer une liaison', { assemblySelection: null });
   }
@@ -5811,10 +5980,17 @@ export class AppController {
   assemblyDrag(event: AssemblyDragEvent): void {
     const s = this.state;
     if (event.phase === 'start') {
-      const joint = s.doc.assembly?.joints.find((j) => j.moving.instanceId === event.key.split('/')[0]);
-      const frames = joint && this.assemblyPlacement()?.jointFrames.get(joint.id);
+      // Liaison qui place la pièce attrapée, dans un sens ou dans l'autre.
+      const instanceId = event.key.split('/')[0]!;
+      const placement = this.assemblyPlacement();
+      const by = placement?.placedBy.get(instanceId);
+      const joint = by && s.doc.assembly?.joints.find((j) => j.id === by.jointId);
+      const frames = joint && placement?.jointFrames.get(joint.id);
       if (!joint || !frames) return;
+      const sign: 1 | -1 = by.reversed ? -1 : 1;
       const free = jointFreedoms(joint.kind);
+      // Rotule attrapée par sa pièce de référence : pas de manipulation directe (réglages du panneau).
+      if (free.tilt && by.reversed) return this.set({ assemblySelection: { kind: 'joint', id: joint.id } });
       if (free.tilt && event.point) {
         // Rotule : le point attrapé suit la souris sur une sphère centrée sur la rotule.
         const center = frames.base.origin;
@@ -5831,6 +6007,8 @@ export class AppController {
           s0: 0,
           lastDelta: 0,
           ball: { center, grab: g, radius, axis0: frames.moving.normal, flip: joint.flip, base: { x: frames.base.xAxis, y: frames.base.yAxis, z: frames.base.normal } },
+          sign,
+          instanceId,
         };
         this.set({ assemblySelection: { kind: 'joint', id: joint.id } });
         return;
@@ -5840,14 +6018,14 @@ export class AppController {
       // Appui plan : glisser fait glisser la pièce sur le plan ; avec Maj, elle tourne sur place.
       const grab = free.slide && !event.shift ? rayPlane(event.ray, origin, axis) : null;
       if (grab) {
-        this.drag = { jointId: joint.id, rotate: false, origin, axis, startAngle: joint.angle, startOffset: joint.offset, ref: null, s0: 0, lastDelta: 0, slide: { p0: grab, x0: joint.slideX ?? 0, y0: joint.slideY ?? 0, x: frames.base.xAxis, y: frames.base.yAxis } };
+        this.drag = { jointId: joint.id, rotate: false, origin, axis, startAngle: joint.angle, startOffset: joint.offset, ref: null, s0: 0, lastDelta: 0, slide: { p0: grab, x0: joint.slideX ?? 0, y0: joint.slideY ?? 0, x: frames.base.xAxis, y: frames.base.yAxis }, sign, instanceId };
         this.set({ assemblySelection: { kind: 'joint', id: joint.id } });
         return;
       }
       const rotate = free.angle && (!free.offset || !event.shift);
       const p = rotate ? rayPlane(event.ray, origin, axis) : null;
       const s0 = rotate ? 0 : rayAxisParam(event.ray, origin, axis);
-      this.drag = { jointId: joint.id, rotate, origin, axis, startAngle: joint.angle, startOffset: joint.offset, ref: p ? sub3(p, origin) : null, s0: s0 ?? 0, lastDelta: 0 };
+      this.drag = { jointId: joint.id, rotate, origin, axis, startAngle: joint.angle, startOffset: joint.offset, ref: p ? sub3(p, origin) : null, s0: s0 ?? 0, lastDelta: 0, sign, instanceId };
       this.set({ assemblySelection: { kind: 'joint', id: joint.id } });
       return;
     }
@@ -5876,7 +6054,7 @@ export class AppController {
         const p = rayPlane(event.ray, drag.origin, drag.axis);
         if (!p) return;
         const d = sub3(p, drag.slide.p0);
-        this.setJointLive(joint.id, { slideX: Math.round((drag.slide.x0 + dot3(d, drag.slide.x)) * 100) / 100, slideY: Math.round((drag.slide.y0 + dot3(d, drag.slide.y)) * 100) / 100 });
+        this.setJointLive(joint.id, { slideX: Math.round((drag.slide.x0 + drag.sign * dot3(d, drag.slide.x)) * 100) / 100, slideY: Math.round((drag.slide.y0 + drag.sign * dot3(d, drag.slide.y)) * 100) / 100 });
         return;
       }
       if (drag.rotate) {
@@ -5888,18 +6066,18 @@ export class AppController {
         while (delta - drag.lastDelta > 180) delta -= 360;
         while (delta - drag.lastDelta < -180) delta += 360;
         drag.lastDelta = delta;
-        const angle = Math.round(clampToLimits(drag.startAngle + delta, joint.angleLimits) * 10) / 10;
+        const angle = Math.round(clampToLimits(drag.startAngle + drag.sign * delta, joint.angleLimits) * 10) / 10;
         this.setJointLive(joint.id, { angle });
       } else {
         const t = rayAxisParam(event.ray, drag.origin, drag.axis);
         if (t === null) return;
-        const offset = Math.round(clampToLimits(drag.startOffset + (t - drag.s0), joint.offsetLimits) * 100) / 100;
+        const offset = Math.round(clampToLimits(drag.startOffset + drag.sign * (t - drag.s0), joint.offsetLimits) * 100) / 100;
         this.setJointLive(joint.id, { offset });
       }
       return;
     }
     this.drag = null;
-    const inst = s.doc.assembly?.instances.find((i) => i.id === joint.moving.instanceId);
+    const inst = s.doc.assembly?.instances.find((i) => i.id === drag.instanceId);
     this.commitLive(`Déplacer « ${inst?.name ?? 'la pièce'} »`);
   }
 

@@ -185,6 +185,9 @@ export function NumberInput(props: NumberInputProps) {
   };
 
   const onWheel = (e: WheelEvent) => {
+    // Seulement dans le champ en cours de saisie : sinon la molette fait défiler le panneau, sans
+    // changer au passage la valeur d'un champ survolé.
+    if (!input.current || document.activeElement !== input.current) return;
     const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
     if (delta === 0) return;
     e.preventDefault();

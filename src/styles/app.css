@@ -1213,17 +1213,18 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* Retrait selon la profondeur (--depth) : dossier, ensemble, ensemble dans un ensemble… */
 .part-row.in-folder {
-  margin-left: 22px;
+  margin-left: calc(22px * var(--depth, 1));
+}
+
+.folder-row {
+  margin-left: calc(22px * var(--depth, 0));
 }
 
 /* Exemplaires d'une pièce (copies liées) ou insertions d'un ensemble, sous leur ligne. */
 .copy-row {
-  margin-left: 22px;
-}
-
-.copy-row.deep {
-  margin-left: 44px;
+  margin-left: calc(22px * (var(--depth, 0) + 1));
 }
 
 .copy-row .part-select .name {
@@ -5659,28 +5660,30 @@ option.is-unfit {
   text-overflow: ellipsis;
 }
 
-/* Guides d'indentation : le contenu d'un dossier, d'un ensemble, les exemplaires d'une pièce. */
+/* Guides d'indentation : le contenu d'un dossier, d'un ensemble (imbriqué ou non), les
+   exemplaires d'une pièce. Un trait par niveau, au milieu de chaque retrait de 22 px. */
 .part-row.in-folder,
-.copy-row {
+.copy-row,
+.folder-row.nested {
   position: relative;
 }
 
 .part-row.in-folder::before,
-.copy-row::before {
+.copy-row::before,
+.folder-row.nested::before {
+  --levels: var(--depth, 1);
   content: '';
   position: absolute;
   top: -1px;
   bottom: -1px;
-  left: -11px;
-  width: 1px;
-  background: var(--border-strong);
+  left: calc(11px - 22px * var(--levels));
+  width: calc(22px * (var(--levels) - 1) + 1px);
+  background: repeating-linear-gradient(to right, var(--border-strong) 0 1px, transparent 1px 22px);
   pointer-events: none;
 }
 
-.copy-row.deep::before {
-  left: -33px;
-  width: 23px;
-  background: linear-gradient(to right, var(--border-strong) 1px, transparent 1px, transparent 22px, var(--border-strong) 22px);
+.copy-row::before {
+  --levels: calc(var(--depth, 0) + 1);
 }
 
 /* Titre de section : nom de la pièce à la suite, en casse normale. */
@@ -6904,4 +6907,16 @@ button.versions-conflict-name:hover {
   bottom: auto;
   left: 0;
   right: auto;
+}
+
+/* Panneau d'une pièce insérée : son état (fixe, placée, libre) et le bouton pour la fixer. */
+.fixed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fixed-row .field-help {
+  margin: 0;
 }

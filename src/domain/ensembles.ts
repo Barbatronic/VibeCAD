@@ -9,7 +9,7 @@ import { removeInstance } from './document';
 import { createId } from './ids';
 import { eulerXYZ, identity4, invertRigid4, multiply4, rotationXYZ4, translation4, type Mat4 } from '../math/mat4';
 import type { Assembly, AssemblyInstance, CadDocument, Id } from './model';
-import { addSubassembly, addSubassemblyInstance, closedDocument, removeSubassembly } from './subassemblies';
+import { addSubassembly, addSubassemblyInstance, closedDocument, removeSubassembly, subassemblyContains } from './subassemblies';
 
 type Vec = { x: number; y: number; z: number };
 const ZERO: Vec = { x: 0, y: 0, z: 0 };
@@ -60,19 +60,55 @@ function addTo(doc: CadDocument, container: Id | null, inst: Omit<AssemblyInstan
   return setContent(doc, container, { ...assembly, instances: [...assembly.instances, { ...inst, id }] });
 }
 
-/** Blocs de l'ensemble insérés dans l'assemblage principal. */
-function blocks(doc: CadDocument, subId: Id): AssemblyInstance[] {
-  return (doc.assembly?.instances ?? []).filter((i) => i.subassemblyId === subId);
+/** Profondeur maximale d'imbrication suivie (garde-fou contre une boucle). */
+const MAX_DEPTH = 8;
+
+/** Toutes les insertions (blocs) de l'ensemble : dans l'assemblage principal ou dans un autre ensemble. */
+export function ensembleInsertions(doc: CadDocument, subId: Id): { container: Id | null; inst: AssemblyInstance }[] {
+  const out: { container: Id | null; inst: AssemblyInstance }[] = [];
+  for (const i of doc.assembly?.instances ?? []) if (i.subassemblyId === subId) out.push({ container: null, inst: i });
+  for (const s of doc.subassemblies ?? []) for (const i of s.instances) if (i.subassemblyId === subId) out.push({ container: s.id, inst: i });
+  return out;
 }
 
 /**
- * Place du (premier) bloc de l'ensemble dans l'assemblage : sert à garder une pièce où elle est
- * quand elle entre dans l'ensemble ou en sort (identité si l'ensemble n'est pas encore inséré).
- * Le bloc est pris là où il est posé, sans tenir compte d'une liaison qui le déplacerait.
+ * Place de l'ensemble dans l'arborescence : sa première insertion, dans l'assemblage principal
+ * d'abord, sinon dans un autre ensemble. Null s'il n'est inséré nulle part.
  */
-function blockMatrix(doc: CadDocument, subId: Id | null): Mat4 {
-  const block = subId ? blocks(doc, subId)[0] : undefined;
-  return block ? poseMatrix(block) : identity4();
+function homeOf(doc: CadDocument, subId: Id): { container: Id | null; inst: AssemblyInstance } | null {
+  return ensembleInsertions(doc, subId)[0] ?? null;
+}
+
+/** Ensemble qui contient celui-ci (son parent dans la liste), `null` s'il est posé dans l'assemblage principal ou nulle part. */
+export function ensembleParent(docIn: CadDocument, subId: Id): Id | null {
+  return homeOf(closedDocument(docIn), subId)?.container ?? null;
+}
+
+/** Chemin d'un ensemble depuis l'assemblage principal : ses parents, du plus haut à lui-même. */
+export function ensemblePath(docIn: CadDocument, subId: Id): Id[] {
+  const doc = closedDocument(docIn);
+  const path: Id[] = [subId];
+  for (let id = homeOf(doc, subId)?.container ?? null; id && path.length <= MAX_DEPTH && !path.includes(id); id = homeOf(doc, id)?.container ?? null) path.unshift(id);
+  return path;
+}
+
+/**
+ * Place d'un conteneur dans le monde : celle de son (premier) bloc, composée avec celle des
+ * ensembles qui le contiennent (identité pour l'assemblage principal ou un ensemble non inséré).
+ * Sert à garder une pièce ou un ensemble où il est quand il change de conteneur. Les blocs sont
+ * pris là où ils sont posés, sans tenir compte d'une liaison qui les déplacerait.
+ */
+function blockMatrix(doc: CadDocument, subId: Id | null, depth = 0): Mat4 {
+  const home = subId && depth <= MAX_DEPTH ? homeOf(doc, subId) : null;
+  return home ? multiply4(blockMatrix(doc, home.container, depth + 1), poseMatrix(home.inst)) : identity4();
+}
+
+/** Conteneur vidé : ses blocs quittent l'assemblage (l'ensemble reste dans la liste, vide). */
+function dropIfEmpty(doc: CadDocument, container: Id | null): CadDocument {
+  if (!container || content(doc, container).instances.length > 0) return doc;
+  let out = doc;
+  for (const b of ensembleInsertions(doc, container)) out = removeFrom(out, b.container, b.inst.id);
+  return out;
 }
 
 /** Ensemble où la pièce est rangée (le premier qui en contient un exemplaire), sinon `null`. */
@@ -104,10 +140,59 @@ export function movePartToEnsemble(docIn: CadDocument, partId: Id, subId: Id | n
     if (inst.id) doc = removeFrom(doc, from, inst.id);
     doc = addTo(doc, subId, moved(inst, shift));
   }
-  if (subId && blocks(doc, subId).length === 0) doc = addSubassemblyInstance(doc, subId, ZERO).doc;
-  // Ensemble vidé : son bloc quitte l'assemblage (l'ensemble reste dans la liste, vide).
-  if (from && content(doc, from).instances.length === 0) for (const b of blocks(doc, from)) doc = removeFrom(doc, null, b.id);
-  return doc;
+  if (subId && !homeOf(doc, subId)) doc = addSubassemblyInstance(doc, subId, ZERO).doc;
+  return dropIfEmpty(doc, from);
+}
+
+/** Vrai si un bloc de l'ensemble, là où il est posé, porte une liaison ou une vis. */
+export function ensembleIsJointed(docIn: CadDocument, subId: Id): boolean {
+  const doc = closedDocument(docIn);
+  const home = homeOf(doc, subId);
+  if (!home) return false;
+  const a = content(doc, home.container);
+  const ids = new Set(a.instances.filter((i) => i.subassemblyId === subId).map((i) => i.id));
+  return a.joints.some((j) => ids.has(j.base.instanceId) || ids.has(j.moving.instanceId)) || !!a.fasteners?.some((f) => ids.has(f.at.instanceId));
+}
+
+/**
+ * Range un ensemble dans un autre, ou le remet dans l'assemblage principal (`null`), sans le
+ * déplacer : ses blocs changent de conteneur. Refusé (document inchangé) si la cible est
+ * l'ensemble lui-même ou un ensemble qu'il contient.
+ */
+export function moveEnsembleTo(docIn: CadDocument, subId: Id, target: Id | null): CadDocument {
+  let doc = closedDocument(docIn);
+  if (!doc.subassemblies?.some((s) => s.id === subId)) return docIn;
+  if (target !== null && (!doc.subassemblies.some((s) => s.id === target) || subassemblyContains(doc, subId, target))) return docIn;
+  const home = homeOf(doc, subId);
+  const from = home?.container ?? null;
+  if (home && from === target) return docIn;
+  if (!home) {
+    doc = addTo(doc, target, { partId: '', subassemblyId: subId, name: doc.subassemblies.find((s) => s.id === subId)!.name, position: ZERO });
+  } else {
+    // Du conteneur de départ vers le monde, puis du monde vers le conteneur d'arrivée.
+    const shift = multiply4(invertRigid4(blockMatrix(doc, target)), blockMatrix(doc, from));
+    for (const b of content(doc, from).instances.filter((i) => i.subassemblyId === subId)) {
+      doc = removeFrom(doc, from, b.id);
+      doc = addTo(doc, target, moved(b, shift));
+    }
+  }
+  if (target && !homeOf(doc, target)) doc = addSubassemblyInstance(doc, target, ZERO).doc;
+  return dropIfEmpty(doc, from);
+}
+
+/** Pièces d'un ensemble, y compris celles des ensembles qu'il contient. */
+export function ensembleParts(docIn: CadDocument, subId: Id): Set<Id> {
+  const doc = closedDocument(docIn);
+  const out = new Set<Id>();
+  const walk = (id: Id, depth: number) => {
+    if (depth > MAX_DEPTH) return;
+    for (const i of content(doc, id).instances) {
+      if (i.subassemblyId) walk(i.subassemblyId, depth + 1);
+      else out.add(i.partId);
+    }
+  };
+  walk(subId, 0);
+  return out;
 }
 
 /** Nouvel ensemble (« Ensemble n ») contenant la pièce donnée. */
@@ -117,17 +202,37 @@ export function createEnsemble(docIn: CadDocument, partId: Id): { doc: CadDocume
   let n = 1;
   while (names.has(`Ensemble ${n}`)) n++;
   const r = addSubassembly(doc, `Ensemble ${n}`);
-  return { doc: movePartToEnsemble(r.doc, partId, r.id), id: r.id };
+  // Pièce rangée dans un ensemble : le nouveau s'y imbrique, à la place de son repère.
+  const container = ensembleOf(doc, partId);
+  const placed = container ? addTo(r.doc, container, { partId: '', subassemblyId: r.id, name: `Ensemble ${n}`, position: ZERO }) : r.doc;
+  return { doc: movePartToEnsemble(placed, partId, r.id), id: r.id };
 }
 
-/** Défait un ensemble : son contenu revient dans l'assemblage principal, ses liaisons internes sont perdues. */
+/** Nouvel ensemble (« Ensemble n ») qui contient l'ensemble donné, posé à sa place. */
+export function wrapEnsemble(docIn: CadDocument, subId: Id): { doc: CadDocument; id: Id } {
+  const doc = closedDocument(docIn);
+  const names = new Set((doc.subassemblies ?? []).map((s) => s.name));
+  let n = 1;
+  while (names.has(`Ensemble ${n}`)) n++;
+  const r = addSubassembly(doc, `Ensemble ${n}`);
+  const container = homeOf(doc, subId)?.container ?? null;
+  const placed = addTo(r.doc, container, { partId: '', subassemblyId: r.id, name: `Ensemble ${n}`, position: ZERO });
+  return { doc: moveEnsembleTo(placed, subId, r.id), id: r.id };
+}
+
+/**
+ * Défait un ensemble : son contenu revient là où il était posé (l'assemblage principal ou
+ * l'ensemble qui le contient), ses liaisons internes sont perdues.
+ */
 export function dissolveEnsemble(docIn: CadDocument, subId: Id): CadDocument {
   let doc = closedDocument(docIn);
   if (!doc.subassemblies?.some((s) => s.id === subId)) return docIn;
-  const shift = blockMatrix(doc, subId);
+  const home = homeOf(doc, subId);
+  const parent = home?.container ?? null;
+  const shift = home ? poseMatrix(home.inst) : identity4();
   const inside = content(doc, subId).instances;
-  for (const b of blocks(doc, subId)) doc = removeFrom(doc, null, b.id);
-  for (const inst of inside) doc = addTo(doc, null, moved(inst, shift));
+  for (const b of ensembleInsertions(doc, subId)) doc = removeFrom(doc, b.container, b.inst.id);
+  for (const inst of inside) doc = addTo(doc, parent, moved(inst, shift));
   return removeSubassembly(doc, subId);
 }
 

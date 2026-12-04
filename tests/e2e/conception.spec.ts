@@ -60,6 +60,38 @@ test('arbre commun : copies, yeux de la pièce et de l’exemplaire, ensemble ou
   await expect(page.locator('.level-bar')).toHaveCount(0);
 });
 
+test('ensemble dans un ensemble : rangé par le menu, en retrait dans l’arbre, fil d’Ariane complet', async ({ page }) => {
+  await openApp(page);
+  await buildPlateViaUi(page);
+  const first = await appState(page, (s) => s.doc.parts[0].id);
+  const ids = await page.evaluate((id) => {
+    const c = (window as any).vibecad.controller;
+    c.copyPart(id);
+    const second = c.state.doc.parts[1].id;
+    return [c.createEnsemble(id), c.createEnsemble(second)];
+  }, first);
+  const tree = page.locator('.part-list');
+  await expect(tree.locator('.folder-row.is-ensemble')).toHaveCount(2);
+  await tree.locator('.folder-row', { hasText: 'Ensemble 2' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Mettre dans « Ensemble 1 »' }).click();
+  // L'ensemble 2 est sous l'ensemble 1, en retrait ; sa pièce un cran plus loin.
+  await expect(tree.locator('.folder-row.nested', { hasText: 'Ensemble 2' })).toHaveAttribute('style', /--depth: ?1/);
+  await expect(tree.locator('.part-row.in-folder', { hasText: 'copie' })).toHaveAttribute('style', /--depth: ?2/);
+  expect(await appState(page, (s) => s.doc.assembly.instances.map((i: any) => i.subassemblyId))).toEqual([ids[0]]);
+  await page.screenshot({ path: 'test-results/ensembles-imbriques.png' });
+
+  // Ouvert dans l'assemblage : le fil montre tout le chemin, et ouvre un niveau intermédiaire.
+  await page.evaluate((id) => (window as any).vibecad.controller.openEnsemble(id), ids[1]);
+  await expect(page.locator('.level-bar')).toContainText('Principal›Ensemble 1›Ensemble 2');
+  await page.locator('.level-bar .level-up', { hasText: 'Ensemble 1' }).click();
+  await expect.poll(() => appState(page, (s) => s.doc.editingSubassembly ?? null)).toBe(ids[0]);
+
+  // Annuler défait l'imbrication.
+  await page.click('#as-back');
+  await page.keyboard.press('Control+z');
+  await expect(tree.locator('.folder-row.nested')).toHaveCount(0);
+});
+
 test('bascule Modéliser / Assembler : même caméra, la sélection suit, double-clic vers Modéliser', async ({ page }) => {
   await openApp(page);
   await buildPlateViaUi(page);
@@ -128,6 +160,21 @@ test('ouverture d’un projet lourd : barre d’avancement jusqu’au bout du ca
   expect([...seen].sort((a, b) => a - b)).toEqual(seen);
   await expect.poll(() => appState(page, (s) => s.opening)).toBe(null);
   await expect.poll(() => appState(page, (s) => s.display[s.doc.parts[0].id]?.result.analysis?.solidCount)).toBe(1);
+});
+
+test('ouverture qui n’avance plus : message avec « Recharger la page »', async ({ page }) => {
+  const text = readFileSync('tests/fixtures/library/bearings/608-2rs.vibecad', 'utf8');
+  await openApp(page);
+  // Le calcul ne répond plus (comme une page restée sur une version précédente) ; délai raccourci.
+  await page.evaluate((t) => {
+    const c = (window as any).vibecad.controller;
+    c.openingStallMs = 500;
+    c.deps.client.evaluate = () => new Promise(() => {});
+    c.loadFromText(t, { savedAt: null, dirty: false });
+  }, text);
+  const toast = page.locator('.toast', { hasText: 'n’avance plus' });
+  await expect(toast).toBeVisible();
+  await expect(toast.getByRole('button', { name: 'Recharger la page' })).toBeVisible();
 });
 
 test('moniteur de charge : pastille de la barre d’état, détail et relevé', async ({ page, context }) => {

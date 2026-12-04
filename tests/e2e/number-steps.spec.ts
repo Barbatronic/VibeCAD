@@ -8,6 +8,8 @@ async function stepDown(page: Page, id: string, how: 'key' | 'button' | 'wheel',
     if (how === 'key') await input.press('ArrowDown');
     else if (how === 'button') await input.locator('xpath=..').getByRole('button', { name: /^Diminuer/ }).click();
     else {
+      // La molette n'agit que sur le champ en cours de saisie.
+      await input.focus();
       await input.hover();
       await page.mouse.wheel(0, 120);
     }

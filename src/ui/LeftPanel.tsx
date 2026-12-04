@@ -1,13 +1,17 @@
 import { allows } from '../app/levels';
 import { createPortal } from 'preact/compat';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AssemblyInstance, Feature, Id, Part, PartFolder, SubAssembly } from '../domain/model';
 import type { FeatureStatus } from '../domain/status';
 import { definitionOf, featureSummary } from '../features/registry';
 import { activeCount } from '../app/rollback';
 import { partLocked } from '../app/availability';
-import { closedDocument } from '../domain/subassemblies';
+import { closedDocument, subassemblyContains } from '../domain/subassemblies';
+import { fixedInstanceId } from '../domain/document';
+import { ensembleParent, ensembleParts, ensemblePath } from '../domain/ensembles';
 import { useAppState, useController } from './context';
+import { APP_NAME } from '../meta';
 import { AssemblySection } from './AssemblyUi';
 import { FabricationSection, RenderSection, SimulationSection, VersionsSection } from './lazy';
 import { ParametersSection } from './ParametersUi';
@@ -182,10 +186,18 @@ function PartsSection() {
   const asm = useAppState((s) => s.workspace === 'assembly');
   const asmSel = useAppState((s) => (s.assemblySelection?.kind === 'instance' ? s.assemblySelection.id : null));
   const canSubs = useAppState((s) => allows(s.level, 'assembly:subassemblies'));
+  const canStep = useAppState((s) => allows(s.level, 'import-step'));
+  const canBoard = useAppState((s) => allows(s.level, 'workspace:assembly'));
+  /** Menu « Importer » de l'en-tête (position d'ouverture). */
+  const [importMenu, setImportMenu] = useState<{ x: number; y: number } | null>(null);
+  const importClosedAt = useRef(0);
   const ensembles = closed.subassemblies ?? NO_ENSEMBLES;
   const canEnsemble = useAppState((s) => allows(s.level, 'workspace:assembly'));
   /** Contenu d'un niveau : l'assemblage principal (`null`) ou un ensemble. */
   const levelContent = (level: Id | null) => (level ? ensembles.find((e) => e.id === level) : closed.assembly) ?? { instances: [] as AssemblyInstance[], joints: [] };
+  /** Ensemble parent de chaque ensemble (`null` : posé dans l'assemblage principal ou nulle part). */
+  const parentOf = useMemo(() => new Map(ensembles.map((e) => [e.id, ensembleParent(closed, e.id)])), [closed, ensembles]);
+  const depthOf = (id: Id) => ensemblePath(closed, id).length - 1;
   const levelName = (level: Id | null) => (level ? (ensembles.find((e) => e.id === level)?.name ?? '?') : 'l’assemblage principal');
   type Copy = { inst: AssemblyInstance; level: Id | null };
   /**
@@ -205,7 +217,7 @@ function PartsSection() {
   type Tag = { text: string; where: string; fixed: boolean; joints: number; free: boolean };
   const tagOf = ({ inst, level }: Copy, showLevel = false): Tag => {
     const a = levelContent(level);
-    const fixed = a.instances[0]?.id === inst.id;
+    const fixed = fixedInstanceId(a) === inst.id;
     const joints = a.joints.filter((j) => j.moving.instanceId === inst.id || j.base.instanceId === inst.id).length;
     // Copie posée ailleurs que sous sa ligne : on dit où.
     const where = showLevel ? (level ? levelName(level) : 'principal') : '';
@@ -224,6 +236,11 @@ function PartsSection() {
   const q = fold ? '' : norm(query.trim());
   const matches = (name: string) => !q || norm(name).includes(q);
   const ensembleOfPart = (p: Part): Id | null => ensembles.find((e) => e.instances.some((i) => i.partId === p.id && !i.subassemblyId))?.id ?? null;
+  /** Retrait d'une pièce : 0 hors groupe, 1 dans un dossier, profondeur de son ensemble + 1. */
+  const partDepth = (p: Part): number => {
+    const e = ensembleOfPart(p);
+    return e ? depthOf(e) + 1 : groupOf(p) ? 1 : 0;
+  };
   /** Ligne sous laquelle la pièce est rangée : son ensemble, sinon son dossier, sinon aucune (''). */
   const groupOf = (p: Part): Id | '' => ensembleOfPart(p) ?? (p.folder && folders.some((f) => f.id === p.folder) ? p.folder : '');
   /** Dépose d'une pièce sur une ligne (ensemble, dossier) ou hors de tout groupe (''). */
@@ -250,6 +267,8 @@ function PartsSection() {
   }, [activePartId]);
   // Glisser une pièce sur un dossier (souris) ; au doigt : « Ranger dans… » du menu.
   const dragId = useRef<Id | null>(null);
+  /** Ensemble glissé (sur un autre ensemble : il s'y range ; hors de tout groupe : il revient au principal). */
+  const dragEnsemble = useRef<Id | null>(null);
   const [dropOn, setDropOn] = useState<Id | '' | null>(null);
   const dropTarget = (e: DragEvent): Id | '' => ((e.target as Element).closest?.('li[data-folder]') as HTMLElement | null)?.dataset.folder ?? '';
   const [, setCopiesShown] = useState(0);
@@ -271,7 +290,7 @@ function PartsSection() {
     requestAnimationFrame(() => listRef.current?.querySelector('.is-selected')?.scrollIntoView({ block: 'nearest' }));
   }, [asmSel]);
   /** Ligne d'un exemplaire (copie d'une pièce ou insertion d'un ensemble). */
-  const copyRow = (copy: Copy, label: string, partId: Id | null, deep = false) => {
+  const copyRow = (copy: Copy, label: string, partId: Id | null, depth = 0) => {
     const { inst, level } = copy;
     const selected = asm && asmSel === inst.id && openLevel === level;
     // Le niveau est dit pour une insertion d'ensemble, ou une copie posée ailleurs que sous sa ligne.
@@ -279,7 +298,7 @@ function PartsSection() {
     const tag = asm ? tagOf(copy, !!owner && level !== ensembleOfPart(owner)) : null;
     const here = level === openLevel;
     return (
-      <li key={`copy:${inst.id}`} class={`part-row copy-row${deep ? ' deep' : ''}${selected ? ' is-selected' : ''}${inst.hidden ? ' is-hidden' : ''}`}>
+      <li key={`copy:${inst.id}`} class={`part-row copy-row${selected ? ' is-selected' : ''}${inst.hidden ? ' is-hidden' : ''}`} style={depth ? { '--depth': depth } : undefined}>
         <button
           type="button"
           class={`part-select${inst.hidden ? ' is-hidden' : ''}`}
@@ -333,6 +352,7 @@ function PartsSection() {
                   setDropOn(null);
                 }}
                 class={`part-row${active ? (asm ? ' is-selected' : ' is-active') : ''}${hidden ? ' is-hidden' : ''}${menu?.id === p.id ? ' has-menu' : ''}${groupOf(p) && !fold ? ' in-folder' : ''}`}
+                style={groupOf(p) && !fold ? { '--depth': partDepth(p) } : undefined}
                 onPointerEnter={() => c.setHoverPart(p.id)}
                 onPointerLeave={() => c.setHoverPart(null)}
                 onContextMenu={(e) => {
@@ -443,7 +463,7 @@ function PartsSection() {
                   </span>
                 </span>
               </li>,
-              ...(unfolded ? copies.map((cp) => copyRow(cp, cp.inst.name, p.id, !!groupOf(p) && !fold)) : []),
+              ...(unfolded ? copies.map((cp) => copyRow(cp, cp.inst.name, p.id, fold ? 0 : partDepth(p))) : []),
             ];
   };
   /** Insertion d'un ensemble : la ligne au-dessus le nomme déjà, celle-ci dit où il est posé. */
@@ -451,14 +471,28 @@ function PartsSection() {
     const same = all.filter((o) => o.level === cp.level);
     return `dans ${cp.level ? levelName(cp.level) : 'l’assemblage'}${same.length > 1 ? ` · ${same.indexOf(cp) + 1}` : ''}`;
   };
-  const groupRow = (g: { kind: 'ensemble' | 'folder'; id: Id; name: string }, inside: Part[]) => {
-    const closed = !q && closedFolders.has(g.id);
-    const allHidden = inside.length > 0 && inside.every((p) => !p.visible);
+  const groupRow = (g: { kind: 'ensemble' | 'folder'; id: Id; name: string }, inside: Part[], depth = 0, kids: ComponentChildren[] = [], kidCount = 0) => {
+    const shut = !q && closedFolders.has(g.id);
+    // Ensemble : son œil vaut pour toutes ses pièces, y compris celles des ensembles qu'il contient.
+    const members = g.kind === 'ensemble' ? parts.filter((p) => ensembleParts(closed, g.id).has(p.id)) : inside;
+    const allHidden = members.length > 0 && members.every((p) => !p.visible);
     return [
       <li
         key={g.id}
         data-folder={g.id}
-        class={`folder-row${g.kind === 'ensemble' ? ' is-ensemble' : ''}${asm && openLevel === g.id ? ' is-open' : ''}${dropOn === g.id ? ' is-drop' : ''}${menu?.id === g.id ? ' has-menu' : ''}`}
+        draggable={g.kind === 'ensemble' && renaming !== g.id && ensembles.length > 1}
+        onDragStart={(e) => {
+          if (g.kind !== 'ensemble') return;
+          dragEnsemble.current = g.id;
+          e.dataTransfer?.setData('text/plain', g.name);
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+        }}
+        onDragEnd={() => {
+          dragEnsemble.current = null;
+          setDropOn(null);
+        }}
+        style={depth ? { '--depth': depth } : undefined}
+        class={`folder-row${depth ? ' nested' : ''}${g.kind === 'ensemble' ? ' is-ensemble' : ''}${asm && openLevel === g.id ? ' is-open' : ''}${dropOn === g.id ? ' is-drop' : ''}${menu?.id === g.id ? ' has-menu' : ''}`}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ id: g.id, x: e.clientX, y: e.clientY });
@@ -480,7 +514,7 @@ function PartsSection() {
           <button
             type="button"
             class="folder-toggle"
-            aria-expanded={!closed}
+            aria-expanded={!shut}
             onClick={() => toggleFolder(g.id)}
             onDblClick={() => setRenaming(g.id)}
             onKeyDown={(e) => {
@@ -490,10 +524,10 @@ function PartsSection() {
               }
             }}
           >
-            <Icon name={closed ? 'chevron-right' : 'chevron-down'} class="folder-chevron" />
+            <Icon name={shut ? 'chevron-right' : 'chevron-down'} class="folder-chevron" />
             <Icon name={g.kind === 'ensemble' ? 'group' : 'folder'} class="folder-icon" />
             <span class="name">{g.name}</span>
-            <span class="folder-count">{inside.length}</span>
+            <span class="folder-count">{inside.length + kidCount}</span>
             {asm && g.kind === 'ensemble' && levelContent(g.id).joints.length > 0 ? (
               <span class="asm-tag" title={`${levelContent(g.id).joints.length} liaison${levelContent(g.id).joints.length > 1 ? 's' : ''} dans l’ensemble`}>
                 <Icon name="pivot" />
@@ -514,11 +548,11 @@ function PartsSection() {
               }}
             />
           </span>
-          {inside.length > 0 ? (
+          {members.length > 0 ? (
             <span class={`eye${allHidden ? ' is-on' : ''}`}>
               <IconButton
                 icon={allHidden ? 'eye-off' : 'eye'}
-                label={inside.some((p) => !p.visible) ? `Afficher les pièces de « ${g.name} »` : `Masquer les pièces de « ${g.name} »`}
+                label={members.some((p) => !p.visible) ? `Afficher les pièces de « ${g.name} »` : `Masquer les pièces de « ${g.name} »`}
                 small
                 onClick={() => (g.kind === 'ensemble' ? c.toggleEnsembleVisible(g.id) : c.toggleFolderVisible(g.id))}
               />
@@ -526,9 +560,22 @@ function PartsSection() {
           ) : null}
         </span>
       </li>,
-      // Onglet Assemblage : les insertions de l'ensemble (ses blocs), puis ses pièces.
-      ...(closed ? [] : [...(asm && g.kind === 'ensemble' && !q ? insertionsOf(g.id).map((cp, _i, all) => copyRow(cp, insertionLabel(cp, all), null)) : []), ...inside.map(partRow)]),
+      // Onglet Assemblage : les insertions de l'ensemble (ses blocs), puis les ensembles qu'il contient, puis ses pièces.
+      ...(shut
+        ? []
+        : [...(asm && g.kind === 'ensemble' && !q ? insertionsOf(g.id).map((cp, _i, all) => copyRow(cp, insertionLabel(cp, all), null, depth)) : []), ...kids, ...inside.map((p) => partRow(p))]),
     ];
+  };
+  /** Ligne d'un ensemble et tout ce qu'il contient (ensembles imbriqués compris), filtre appliqué. */
+  const ensembleRows = (e: SubAssembly, depth: number, seen: Set<Id> = new Set()): ComponentChildren[] => {
+    if (seen.has(e.id)) return [];
+    const path = new Set(seen).add(e.id);
+    const whole = matches(e.name);
+    const inside = parts.filter((p) => groupOf(p) === e.id && (whole || matches(p.name)));
+    const children = ensembles.filter((k) => parentOf.get(k.id) === e.id);
+    const kids = children.flatMap((k) => ensembleRows(k, depth + 1, path));
+    if (q && !whole && inside.length === 0 && kids.length === 0) return [];
+    return groupRow({ kind: 'ensemble', id: e.id, name: e.name }, inside, depth, kids, children.length);
   };
   const menuPart = menu ? parts.find((p) => p.id === menu.id) : undefined;
   const menuEnsemble = menu ? ensembles.find((e) => e.id === menu.id) : undefined;
@@ -573,13 +620,37 @@ function PartsSection() {
           />
         ) : null}
         <IconButton
-          id="part-component"
+          id="part-import"
           icon="import"
-          label={busy ? 'Insérer un composant (terminez d’abord l’opération en cours)' : 'Insérer un composant d’une bibliothèque (roulement, moteur, poulie…)'}
+          label={busy ? 'Importer (terminez d’abord l’opération en cours)' : 'Importer : composant, projet, STEP…'}
           small
           disabled={busy}
-          onClick={() => c.openComponents()}
+          menu
+          expanded={importMenu !== null}
+          onClick={(e: MouseEvent) => {
+            // Clic sur le bouton menu ouvert : le menu vient de se fermer (clic à l'extérieur), il reste fermé.
+            if (Date.now() - importClosedAt.current < 300) return;
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            setImportMenu(importMenu ? null : { x: r.left, y: r.bottom + 4 });
+          }}
         />
+        {importMenu ? (
+          <PartMenu
+            x={importMenu.x}
+            y={importMenu.y}
+            label="Importer"
+            onClose={() => {
+              importClosedAt.current = Date.now();
+              setImportMenu(null);
+            }}
+            items={[
+              { icon: 'import', label: 'Composant d’une bibliothèque…', action: () => c.openComponents() },
+              { icon: 'import', label: `Projet ${APP_NAME}…`, action: () => void c.importProjectFile() },
+              ...(canStep ? [{ icon: 'import', label: 'Fichier STEP ou STL…', action: () => void c.importStep() }] : []),
+              ...(canBoard ? [{ icon: 'import', label: 'Carte KiCad (dossier du projet)…', action: () => void c.importKicadBoard() }] : []),
+            ]}
+          />
+        ) : null}
         <IconButton
           id="part-add"
           icon="plus"
@@ -596,9 +667,20 @@ function PartsSection() {
               <Icon name="chevron-left" />
               Principal
             </button>
-            <span class="level-sep">›</span>
-            <Icon name="group" class="folder-icon" />
-            <strong class="level-name">{levelName(openLevel)}</strong>
+            {ensemblePath(closed, openLevel).map((id, i, all) =>
+              i < all.length - 1
+                ? [
+                    <span key={`s${id}`} class="level-sep">›</span>,
+                    <button key={id} type="button" class="level-back level-up" onClick={() => c.editSubassembly(id)} title={`Ouvrir « ${levelName(id)} »`}>
+                      {levelName(id)}
+                    </button>,
+                  ]
+                : [
+                    <span key={`s${id}`} class="level-sep">›</span>,
+                    <Icon key="i" name="group" class="folder-icon" />,
+                    <strong key={id} class="level-name">{levelName(id)}</strong>,
+                  ],
+            )}
           </div>
         ) : null}
         {!fold && (parts.length > 7 || query) ? (
@@ -621,12 +703,22 @@ function PartsSection() {
           class={`part-list${dropOn === '' ? ' is-drop' : ''}`}
           ref={listRef}
           onDragOver={(e) => {
-            if (!dragId.current) return;
+            if (!dragId.current && !dragEnsemble.current) return;
             e.preventDefault();
             const target = dropTarget(e);
             if (target !== dropOn) setDropOn(target);
           }}
           onDrop={(e) => {
+            const moving = dragEnsemble.current;
+            if (moving) {
+              e.preventDefault();
+              const target = dropTarget(e);
+              // Sur un ensemble : il s'y range ; hors de tout groupe : retour au principal ; sur un dossier : rien.
+              if (target !== moving && (target === '' || ensembles.some((x) => x.id === target))) c.moveEnsembleTo(moving, target || null);
+              dragEnsemble.current = null;
+              setDropOn(null);
+              return;
+            }
             if (!dragId.current) return;
             e.preventDefault();
             const target = dropTarget(e);
@@ -637,15 +729,16 @@ function PartsSection() {
           }}
         >
           {fold
-            ? shown.map(partRow)
+            ? shown.map((p) => partRow(p))
             : [
-                ...[...ensembles.map((e) => ({ kind: 'ensemble' as const, id: e.id, name: e.name })), ...folders.map((f) => ({ kind: 'folder' as const, id: f.id, name: f.name }))].flatMap((g) => {
+                ...ensembles.filter((e) => !parentOf.get(e.id)).flatMap((e) => ensembleRows(e, 0)),
+                ...folders.flatMap((f) => {
                   // Filtre : un groupe dont le nom correspond montre tout son contenu.
-                  const whole = matches(g.name);
-                  const inside = parts.filter((p) => groupOf(p) === g.id && (whole || matches(p.name)));
-                  return q && inside.length === 0 && !whole ? [] : groupRow(g, inside);
+                  const whole = matches(f.name);
+                  const inside = parts.filter((p) => groupOf(p) === f.id && (whole || matches(p.name)));
+                  return q && inside.length === 0 && !whole ? [] : groupRow({ kind: 'folder', id: f.id, name: f.name }, inside);
                 }),
-                ...parts.filter((p) => groupOf(p) === '' && matches(p.name)).map(partRow),
+                ...parts.filter((p) => groupOf(p) === '' && matches(p.name)).map((p) => partRow(p)),
               ]}
         </ul>
         {q && !parts.some((p) => matches(p.name)) && ![...ensembles, ...folders].some((g) => matches(g.name)) ? <p class="empty-hint">Aucun résultat.</p> : null}
@@ -724,6 +817,21 @@ function PartsSection() {
             { icon: 'rename', label: 'Renommer', shortcut: 'F2', action: () => setRenaming(menuEnsemble.id) },
             { icon: 'copy', label: 'Dupliquer (copie liée)', action: () => c.duplicateEnsemble(menuEnsemble.id) },
             { icon: 'pivot', label: 'Ouvrir dans l’assemblage', action: () => c.openEnsemble(menuEnsemble.id) },
+            // Imbrication : dans un autre ensemble (pas dans lui-même ni dans ce qu'il contient).
+            ...ensembles
+              .filter((e) => e.id !== parentOf.get(menuEnsemble.id) && !subassemblyContains(closed, menuEnsemble.id, e.id))
+              .map((e, i) => ({ sep: i === 0, icon: 'group', label: `Mettre dans « ${e.name} »`, action: () => c.moveEnsembleTo(menuEnsemble.id, e.id) })),
+            {
+              icon: 'group',
+              label: 'Nouvel ensemble',
+              action: () => {
+                const id = c.wrapEnsemble(menuEnsemble.id);
+                if (id) setRenaming(id);
+              },
+            },
+            ...(parentOf.get(menuEnsemble.id)
+              ? [{ icon: 'chevron-right', label: 'Sortir de l’ensemble', action: () => c.moveEnsembleTo(menuEnsemble.id, parentOf.get(parentOf.get(menuEnsemble.id)!) ?? null) }]
+              : []),
             { sep: true, icon: 'trash', label: 'Défaire l’ensemble', action: () => c.dissolveEnsemble(menuEnsemble.id) },
           ]}
         />

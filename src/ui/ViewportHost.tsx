@@ -222,7 +222,9 @@ function buildAssemblyInput(s: AppState): ViewportInput {
   // Outil Main : seules les pièces tenues par une liaison mobile peuvent être attrapées.
   const dragTargets = s.assemblyHand && s.mode.kind === 'model' && !exploded
     ? (() => {
-        const movable = new Set(assembly.joints.filter((j) => !placement.issues.has(j.id) && (jointFreedoms(j.kind).angle || jointFreedoms(j.kind).offset)).map((j) => j.moving.instanceId));
+        // Pièce placée par une liaison qui bouge (dans un sens ou dans l'autre).
+        const mobile = new Set(assembly.joints.filter((j) => !placement.issues.has(j.id) && (jointFreedoms(j.kind).angle || jointFreedoms(j.kind).offset)).map((j) => j.id));
+        const movable = new Set([...placement.placedBy].filter(([, by]) => mobile.has(by.jointId)).map(([id]) => id));
         // Un bloc s'attrape par n'importe laquelle de ses pièces.
         return leaves.filter((l) => movable.has(l.instanceId)).map((l) => l.key);
       })()
@@ -248,7 +250,7 @@ function buildAssemblyInput(s: AppState): ViewportInput {
   if (lockedFace) selection.push({ partId: lockedFace.partId, kind: 'face', index: lockedFace.index });
   // Manipulateur : sur la pièce insérée choisie, si aucune liaison ne la tient (sinon c'est la liaison qui la place).
   let gizmo: ViewportInput['gizmo'] = null;
-  if (s.mode.kind === 'model' && sel?.kind === 'instance' && !exploded && !assembly.joints.some((j) => j.moving.instanceId === sel.id)) {
+  if (s.mode.kind === 'model' && sel?.kind === 'instance' && !exploded && !placement.placedBy.has(sel.id)) {
     const pts = leaves
       .filter((l) => l.instanceId === sel.id)
       .flatMap((leaf) => {
@@ -659,7 +661,7 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
 
   const tool = mode === 'feature' && s.preview?.tool ? { key: s.preview.tool.key, mesh: s.preview.tool.mesh, kind: s.preview.tool.kind } : null;
   const measure = s.mode.kind === 'measure' && s.mode.info?.segment ? s.mode.info.segment : null;
-  const featurePicking = s.mode.kind === 'feature' && (s.mode.draft.feature.type === 'fillet' || s.mode.draft.feature.type === 'chamfer' || s.mode.draft.feature.type === 'pattern' || s.mode.draft.feature.type === 'mirror' || s.mode.draft.feature.type === 'split' || s.mode.draft.feature.type === 'draft' || s.mode.draft.feature.type === 'plane' || s.mode.draft.feature.type === 'axis' || (s.mode.draft.feature.type === 'revolve' && s.mode.draft.fields.pick === 'axis') || (s.mode.draft.feature.type === 'extrude' && s.mode.draft.fields.pick === 'upTo') || s.mode.draft.feature.type === 'shell' || s.mode.draft.feature.type === 'flange');
+  const featurePicking = s.mode.kind === 'feature' && (s.mode.draft.feature.type === 'fillet' || s.mode.draft.feature.type === 'chamfer' || s.mode.draft.feature.type === 'pattern' || s.mode.draft.feature.type === 'mirror' || s.mode.draft.feature.type === 'split' || s.mode.draft.feature.type === 'draft' || s.mode.draft.feature.type === 'plane' || s.mode.draft.feature.type === 'axis' || (s.mode.draft.feature.type === 'revolve' && s.mode.draft.fields.pick === 'axis') || (s.mode.draft.feature.type === 'extrude' && s.mode.draft.fields.pick === 'upTo') || s.mode.draft.feature.type === 'shell' || s.mode.draft.feature.type === 'flange' || s.mode.draft.feature.type === 'servo');
   // Arêtes déjà choisies (congé, chanfrein, bord plié) : surlignées sur la pièce d'avant l'opération.
   const draft = s.mode.kind === 'feature' ? s.mode.draft : null;
   const draftEdges = draft && (draft.feature.type === 'fillet' || draft.feature.type === 'chamfer' || draft.feature.type === 'flange') ? draft.feature.params.edges : [];
@@ -1090,7 +1092,7 @@ function Banner() {
     (s) => {
       if (s.mode.kind === 'sketch') return { kind: 'sketch', text: `Mode esquisse — outil ${TOOL_LABELS[s.mode.session.tool]}` };
       if (s.gizmoReadout) return { kind: 'sketch', text: s.gizmoReadout };
-      if (s.mode.kind === 'feature') return { kind: s.mode.draft.feature.type === 'pocket' || s.mode.draft.feature.type === 'hole' ? 'preview cut' : 'preview', text: 'Aperçu — non validé' };
+      if (s.mode.kind === 'feature') return { kind: s.mode.draft.feature.type === 'pocket' || s.mode.draft.feature.type === 'hole' || s.mode.draft.feature.type === 'servo' ? 'preview cut' : 'preview', text: 'Aperçu — non validé' };
       if (s.mode.kind === 'pick-support') return { kind: 'sketch', text: 'Choisissez un plan ou une face plane' };
       if (s.mode.kind === 'measure') return { kind: 'sketch', text: 'Mesure : cliquez des arêtes ou des faces' };
       const stale = s.doc.parts.find((p) => s.display[p.id]?.stale);
