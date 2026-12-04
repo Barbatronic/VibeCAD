@@ -436,8 +436,9 @@ export function laserLayout(
 }
 
 /**
- * Pièces placées à la main (ou figées) qui dépassent de leur plaque ou en chevauchent une autre :
- * la découpe les abîmerait. Même détection que les repères rouges de l'atelier.
+ * Pièces placées à la main (ou figées) qui dépassent de leur plaque ou en chevauchent une autre.
+ * Même détection que les repères rouges de l'atelier. Avertissement seulement : l'export reste
+ * possible (planche réelle plus grande, chevauchement voulu).
  */
 export function placementWarnings(placed: readonly PlacedOutline[], material: LaserMaterial): string[] {
   if (placed.length === 0) return [];
@@ -446,8 +447,8 @@ export function placementWarnings(placed: readonly PlacedOutline[], material: La
     const p = placed[i]!;
     return p.copy > 0 ? `« ${p.name} » (exemplaire ${p.copy + 1})` : `« ${p.name} »`;
   };
-  const out = [...outside].map((i) => `${name(i)} dépasse de sa plaque de « ${material.name} » : la découpe l’abîmerait.`);
-  if (overlap.size) out.push(`Pièces qui se chevauchent sur « ${material.name} » : ${[...overlap].map(name).join(', ')}.`);
+  const out = [...outside].map((i) => `${name(i)} dépasse de sa plaque (${material.name}).`);
+  if (overlap.size) out.push(`Pièces qui se chevauchent (${material.name}) : ${[...overlap].map(name).join(', ')}.`);
   return out;
 }
 

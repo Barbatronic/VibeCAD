@@ -28,20 +28,16 @@ describe('découpe laser : pièces mal placées', () => {
 
   it('une pièce qui dépasse de la plaque est signalée', () => {
     const w = placementWarnings([square('A', 10, 150, 60)], material);
-    expect(w).toHaveLength(1);
-    expect(w[0]).toContain('« A » dépasse de sa plaque');
+    expect(w).toEqual(['« A » dépasse de sa plaque (Contreplaqué 3 mm).']);
   });
 
   it('deux pièces qui se chevauchent sont signalées ensemble, pas celles d’une autre plaque', () => {
     const w = placementWarnings([square('A', 100, 100, 60), square('B', 120, 110, 60), square('C', 100, 100, 60, 1)], material);
-    expect(w).toHaveLength(1);
-    expect(w[0]).toContain('« A »');
-    expect(w[0]).toContain('« B »');
-    expect(w[0]).not.toContain('« C »');
+    expect(w).toEqual(['Pièces qui se chevauchent (Contreplaqué 3 mm) : « A », « B ».']);
   });
 
   it('les exemplaires sont nommés', () => {
     const w = placementWarnings([square('Roue', 290, 150, 40, 0, 1)], material);
-    expect(w[0]).toContain('« Roue » (exemplaire 2)');
+    expect(w).toEqual(['« Roue » (exemplaire 2) dépasse de sa plaque (Contreplaqué 3 mm).']);
   });
 });

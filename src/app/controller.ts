@@ -4654,9 +4654,9 @@ export class AppController {
     const layout = this.laserLayout();
     const groups = layout.materials.filter((g) => g.placed.length > 0 && (!materialId || g.material.id === materialId));
     if (groups.length === 0) return this.explain('Aucune pièce à découper : indiquez au moins un exemplaire.');
-    // Une pièce hors de sa plaque ou sur une autre gâcherait la planche : on corrige d'abord.
+    // Pièces hors de leur plaque ou qui se chevauchent : l'export se fait quand même (la planche réelle
+    // peut être plus grande, le chevauchement voulu), avec un rappel des pièces concernées.
     const problems = groups.flatMap((g) => placementWarnings(g.placed, g.material));
-    if (problems.length) return this.explain(`${problems.join(' ')} Déplacez ces pièces (ou « Optimiser ») avant d’exporter.`);
     const mime = format === 'svg' ? 'image/svg+xml' : 'application/dxf';
     try {
       for (const g of groups) {
@@ -4675,6 +4675,7 @@ export class AppController {
           );
         }
       }
+      if (problems.length) this.toast('info', problems.join(' '));
     } catch (err) {
       this.toast('error', 'L’export a échoué.', { detail: (err as Error).message });
     }
