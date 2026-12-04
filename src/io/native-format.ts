@@ -698,7 +698,14 @@ function readEdgeRef(v: Validator, x: unknown, path: string): EdgeRef {
 
 function readLcs(v: Validator, x: unknown, path: string): LcsRef {
   const o = obj(v, x, path) ?? {};
-  const kind = oneOf(v, o, 'kind', path, ['face', 'circle', 'edge', 'vertex', 'point'] as const);
+  const kind = oneOf(v, o, 'kind', path, ['face', 'circle', 'edge', 'vertex', 'point', 'axis'] as const);
+  if (kind === 'axis') {
+    const vec = (key: string) => {
+      const q = obj(v, o[key], `${path}.${key}`) ?? {};
+      return { x: num(v, q, 'x', `${path}.${key}`), y: num(v, q, 'y', `${path}.${key}`), z: num(v, q, 'z', `${path}.${key}`) };
+    };
+    return { kind, origin: vec('origin'), direction: vec('direction'), ...(o.featureId !== undefined ? { featureId: str(v, o, 'featureId', path) } : {}) };
+  }
   if (kind === 'point') return { kind, sketchId: str(v, o, 'sketchId', path), pointId: str(v, o, 'pointId', path) };
   if (kind === 'face') return { kind, face: readFaceRef(v, o.face, `${path}.face`) };
   if (kind === 'vertex') {
@@ -938,7 +945,7 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
   if (!o) return null;
   const id = str(v, o, 'id', path);
   const name = str(v, o, 'name', path);
-  const type = oneOf(v, o, 'type', path, ['sketch', 'extrude', 'pocket', 'engrave', 'revolve', 'imported-solid', 'fillet', 'chamfer', 'pattern', 'mirror', 'primitive', 'shell', 'loft', 'sweep', 'split', 'draft', 'thicken', 'gear', 'beam', 'move', 'hole', 'servo', 'plane', 'axis', 'sheet', 'flange', 'fold', 'image'] as const);
+  const type = oneOf(v, o, 'type', path, ['sketch', 'extrude', 'pocket', 'engrave', 'revolve', 'imported-solid', 'fillet', 'chamfer', 'pattern', 'mirror', 'primitive', 'shell', 'loft', 'sweep', 'split', 'draft', 'thicken', 'gear', 'beam', 'move', 'hole', 'servo', 'hinge', 'plane', 'axis', 'sheet', 'flange', 'fold', 'image'] as const);
   const p = obj(v, o.params, `${path}.params`);
   if (!p) return null;
   const pp = `${path}.params`;
@@ -1115,6 +1122,40 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
           reversed: bool(v, p, 'reversed', pp, false),
           ...(t
             ? { target: t.kind === 'sketch' ? { kind: 'sketch' as const, ...readSketchElementRef(v, t, tp) } : { kind: 'edge' as const, edge: readEdgeRefIn(v, t.edge, `${tp}.edge`) } }
+            : {}),
+        },
+      };
+    }
+    case 'hinge': {
+      const point = (o: Record<string, unknown>, key: string, at: string) => {
+        const q = obj(v, o[key], `${at}.${key}`) ?? {};
+        return { x: num(v, q, 'x', `${at}.${key}`), y: num(v, q, 'y', `${at}.${key}`), z: num(v, q, 'z', `${at}.${key}`) };
+      };
+      const axis = p.axis === undefined ? null : (obj(v, p.axis, `${pp}.axis`) ?? {});
+      const partner = p.partner === undefined ? null : (obj(v, p.partner, `${pp}.partner`) ?? {});
+      return {
+        id,
+        name,
+        type,
+        params: {
+          knuckles: num(v, p, 'knuckles', pp, { min: 1, integer: true }),
+          diameter: num(v, p, 'diameter', pp, { min: 0 }),
+          clearance: num(v, p, 'clearance', pp, { min: 0 }),
+          pinDiameter: num(v, p, 'pinDiameter', pp, { min: 0 }),
+          side: oneOf(v, p, 'side', pp, ['odd', 'even'] as const),
+          ...(p.pin !== undefined ? { pin: oneOf(v, p, 'pin', pp, ['hole', 'cones'] as const) } : {}),
+          ...(p.reach !== undefined
+            ? (() => {
+                const r = obj(v, p.reach, `${pp}.reach`) ?? {};
+                return { reach: { gap: num(v, r, 'gap', `${pp}.reach`, { min: 0 }), direction: point(r, 'direction', `${pp}.reach`) } };
+              })()
+            : {}),
+          ...(p.partnerGap !== undefined ? { partnerGap: num(v, p, 'partnerGap', pp, { min: 0 }) } : {}),
+          ...(p.relief !== undefined ? { relief: num(v, p, 'relief', pp, { min: 0 }) } : {}),
+          ...(p.offset !== undefined ? { offset: point(p, 'offset', pp) } : {}),
+          ...(axis ? { axis: { start: point(axis, 'start', `${pp}.axis`), end: point(axis, 'end', `${pp}.axis`) } } : {}),
+          ...(partner
+            ? { partner: { partId: str(v, partner, 'partId', `${pp}.partner`), ...(partner.featureId !== undefined ? { featureId: str(v, partner, 'featureId', `${pp}.partner`) } : {}) } }
             : {}),
         },
       };

@@ -27,6 +27,7 @@ import {
   addResource,
   createDocument,
   findFeature,
+  makeHingeFeature,
   findPart,
   makeExtrudeFeature,
   makeImageFeature,
@@ -62,7 +63,7 @@ import {
   wrapEnsemble,
 } from '../domain/ensembles';
 import { addFolder, folderList, removeFolder, renameFolder, setFolderVisible, setPartFolder } from '../domain/folders';
-import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, Part, PartComponent } from '../domain/model';
+import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, HingeFeature, LcsRef, Part, PartComponent } from '../domain/model';
 import { ASSEMBLY_STUDY } from '../domain/model';
 import { expressionNames, formatArea, formatLength, formatNumber, formatVolume, PARAMETER_NAME, setParameterScope } from '../domain/units';
 import { applyParameters, parameterUses, renameParameterUses, resolveParameters } from '../features/parameters';
@@ -71,6 +72,7 @@ import type { FeatureDraft, FieldUpdate } from '../features/panel-types';
 import { FEATURE_DEFINITIONS, featureDependencies } from '../features/registry';
 import { moveDefinition } from '../features/move/definition';
 import { servoTargetInSketch } from '../features/servo/definition';
+import { hingeAxis, hingeReach } from '../features/hinge/definition';
 import { pickFaceReference } from '../features/sketch/support';
 import type { GeometryClient } from '../geometry/client';
 import type { ExportPlacement, MeasureTarget, PartResult, VariantZone } from '../geometry/protocol';
@@ -95,9 +97,9 @@ import { perfSnapshot, recordEvaluation, type PerfSnapshot } from './perf';
 import { allows, parseLevel, type Capability, type Level } from './levels';
 import type { TutorialId } from '../tutorials';
 import { applyUpdate } from './offline';
-import { eulerXYZ, invertRigid4, multiply4, rotationX4, rotationY4, rotationZ4, transformDirection4, transformPoint4, translation4, type Mat4 } from '../math/mat4';
+import { eulerXYZ, identity4, invertRigid4, multiply4, rotationX4, rotationY4, rotationZ4, transformDirection4, transformPoint4, translation4, type Mat4 } from '../math/mat4';
 import { assemblyStepTree, clampToLimits, couplingPhase, endPart, flattenAssembly, instanceMatrix, isSphereLcs, type PlacedLeaf, type SolveOptions, JOINT_ISSUE_MESSAGES, jointFreedoms, lcsFromPick, rayAxisParam, rayPlane, solveAssembly, type AssemblyPlacement } from './assembly';
-import { add3, cross3, dot3, normalize3, scale3, sub3, type Vec3 } from '../math/vec';
+import { add3, cross3, dot3, length3, normalize3, scale3, sub3, type Vec3 } from '../math/vec';
 import { projectableGeometry, type ProjectableGeometry } from './projection';
 import { externalParts } from '../features/sketch/definition';
 import { DISPLAY_STYLES, type DisplayStyle } from '../viewport/part-meshes';
@@ -202,6 +204,11 @@ export class AppController {
   private newSketch: SketchFeature | null = null;
   /** Derniers repères connus des esquisses (édition d'une esquisse bloquée). */
   private readonly lastFrames = new Map<Id, Frame3D>();
+  /**
+   * Pièces telles qu'elles sont juste avant leur étape « Charnière » (réédition) : l'écart de l'axe
+   * se mesure sans les charnons ni les creux déjà posés. Clé : pièce ; `features` : liste mesurée.
+   */
+  private readonly hingeBases = new Map<Id, { featureId: Id; features: unknown; mesh: MeshData | null }>();
 
   constructor(
     readonly store: Store<AppState>,
@@ -1114,6 +1121,7 @@ export class AppController {
       if (pick.kind === 'face' && mode.kind === 'pick-support') this.sketchOnContextFace(key, pick.index, mode.repairFeatureId, mode.partId);
       else if (pick.kind === 'face' && mode.kind === 'model' && info.double) this.sketchOnContextFace(key, pick.index, null, this.state.activePartId);
       else if (mode.kind === 'model' && !info.double) this.activateNeighbour(key);
+      else if (pick.kind === 'edge' && mode.kind === 'feature' && mode.draft.feature.type === 'hinge') this.pickHingeContextEdge(key, pick.index, mode.draft.feature);
       else if (mode.kind !== 'model') this.explain('Pièce voisine dans l’assemblage : elle sert d’appui à une esquisse (double-clic sur une de ses faces), pas aux autres outils.');
       return;
     }
@@ -1590,6 +1598,7 @@ export class AppController {
     if (def.tool) {
       // Un champ lié à un paramètre se rouvre avec son équation.
       this.openDraft({ partId: part.id, isNew: false, feature, fields: { ...def.tool.initialFields(feature), ...(feature.expressions ?? {}) }, errors: {} });
+      if (feature.type === 'hinge') void this.loadHingeBases(feature, part.id);
       return;
     }
     this.toast('info', 'Un solide importé n’a pas de paramètres modifiables : sa forme vient du fichier STEP.');
@@ -1981,6 +1990,12 @@ export class AppController {
       const target = sketch?.type === 'sketch' ? servoTargetInSketch(sketch) : null;
       if (target) feature = { ...feature, params: { ...feature.params, target } };
     }
+    // Charnière : l'arête droite déjà sélectionnée donne l'axe ; avec deux pièces, l'autre est la partenaire.
+    if (feature.type === 'hinge') {
+      const line = sel?.kind === 'edge' ? this.state.display[part.id]?.mesh?.edges[sel.index]?.line : undefined;
+      const others = this.state.doc.parts.filter((x) => x.id !== part.id);
+      feature = this.hingeWithReach({ ...feature, params: { ...feature.params, ...(line ? { axis: { start: line.start, end: line.end } } : {}), ...(others.length === 1 ? { partner: { partId: others[0]!.id } } : {}) } }, part.id);
+    }
     this.openDraft({ partId: part.id, isNew: true, feature, fields: tool.initialFields(feature), errors: {} });
   }
 
@@ -2007,6 +2022,7 @@ export class AppController {
     if (feature.type === 'revolve' && draft.fields.pick === 'axis') return this.pickRevolveAxis(pick, feature);
     if (feature.type === 'axis') return this.pickDatumAxis(pick, feature);
     if (feature.type === 'servo') return this.pickServoEdge(pick, feature);
+    if (feature.type === 'hinge') return this.pickHingeEdge(pick, feature);
     if (feature.type === 'draft') return this.pickDraftFace(pick, feature);
     if (feature.type === 'extrude') return this.pickExtrudeUpTo(pick, feature);
     if (feature.type === 'shell') return this.pickShellFace(pick, feature);
@@ -2252,6 +2268,246 @@ export class AppController {
     this.updateDraft(() => ({ ...feature, params: { ...feature.params, target: { kind: 'edge', edge: r.ref } } }));
   }
 
+  /**
+   * Placement de la pièce `partId` dans le repère de la pièce active, liaisons à zéro : celui que
+   * montre la conception en contexte d'assemblage. Identité hors contexte, ou si elle n'est pas
+   * dans l'assemblage (les pièces sont alors vues à leur place de dessin).
+   */
+  private placementInActive(partId: Id): Mat4 {
+    if (partId === this.state.activePartId) return identity4();
+    const leaf = activeContext(this.state)?.leaves.find((l) => l.partId === partId && l.member.length === 0);
+    return leaf ? [...leaf.reference] : identity4();
+  }
+
+  /** Axe exprimé dans le repère de la pièce `partId` (il est donné dans celui de la pièce active). */
+  private axisIn(partId: Id, axis: NonNullable<HingeFeature['params']['axis']>): NonNullable<HingeFeature['params']['axis']> {
+    const to = invertRigid4(this.placementInActive(partId));
+    return { start: transformPoint4(to, axis.start), end: transformPoint4(to, axis.end) };
+  }
+
+  /**
+   * Écarts de l'axe aux deux pièces (sans compter les charnières déjà posées) : la patte qui
+   * accroche les charnons de cette pièce, et la place à laisser à celles de la partenaire.
+   */
+  private hingeWithReach(f: HingeFeature, partId: Id): HingeFeature {
+    const { reach: _r, partnerGap: _g, ...rest } = f.params;
+    const axis = hingeAxis(f.params);
+    if (!axis) return { ...f, params: rest };
+    const ignore = [f.id, ...(f.params.partner?.featureId ? [f.params.partner.featureId] : [])];
+    const own = this.hingeBaseMesh(partId, f.id);
+    const pid = f.params.partner?.partId;
+    const other = pid ? this.hingeBaseMesh(pid, f.params.partner?.featureId) : undefined;
+    // Pièce pas encore mesurée sans sa charnière (réédition, en attendant le calcul) : on garde l'écart connu.
+    const reach = own === 'pending' ? (f.params.reach ?? null) : own ? hingeReach(own, axis, ignore) : null;
+    const partnerGap = other === 'pending' ? f.params.partnerGap : pid && other ? hingeReach(other, this.axisIn(pid, axis), ignore)?.gap : undefined;
+    return { ...f, params: { ...rest, ...(reach && reach.gap > 0.05 ? { reach } : {}), ...(partnerGap !== undefined && partnerGap > 0.05 ? { partnerGap } : {}) } };
+  }
+
+  /**
+   * La pièce à mesurer pour une charnière : sans l'étape `featureId` si elle y est déjà (celle mise
+   * de côté par `loadHingeBases`, ou 'pending' en attendant), sinon la pièce affichée.
+   */
+  private hingeBaseMesh(partId: Id, featureId: Id | undefined): MeshData | null | undefined | 'pending' {
+    const part = findPart(this.state.doc, partId);
+    if (!part || !featureId || !part.features.some((x) => x.id === featureId)) return this.state.display[partId]?.mesh;
+    const base = this.hingeBases.get(partId);
+    if (base && base.featureId === featureId && base.features === part.features) return base.mesh;
+    return 'pending';
+  }
+
+  /** Réédition d'une charnière : demande au calcul ses deux pièces sans elle, puis remesure les écarts. */
+  private async loadHingeBases(feature: HingeFeature, partId: Id): Promise<void> {
+    const doc = this.state.doc;
+    const wanted: [Id, Id][] = [[partId, feature.id]];
+    if (feature.params.partner?.featureId) wanted.push([feature.params.partner.partId, feature.params.partner.featureId]);
+    await Promise.all(
+      wanted.map(async ([pid, fid]) => {
+        const part = findPart(doc, pid);
+        if (!part || !part.features.some((x) => x.id === fid)) return;
+        try {
+          const r = await this.deps.client.meshBefore(doc, pid, fid);
+          this.hingeBases.set(pid, { featureId: fid, features: part.features, mesh: r.mesh });
+        } catch {
+          // Sans elle, la mesure reprend la pièce affichée à la prochaine saisie.
+        }
+      }),
+    );
+    const mode = this.state.mode;
+    if (mode.kind !== 'feature' || mode.draft.feature.id !== feature.id || mode.draft.feature.type !== 'hinge') return;
+    this.set({ mode: { kind: 'feature', draft: { ...mode.draft, feature: this.hingeWithReach(mode.draft.feature, mode.draft.partId) } } });
+    void this.previewDraft();
+  }
+
+  /**
+   * Clic dans la vue pendant l'édition d'une charnière : l'arête droite cliquée (de cette pièce ou
+   * d'une autre, à la place où la vue la montre) devient l'axe. Une arête d'une autre pièce la
+   * propose comme partenaire si aucune n'est choisie. Deux plaques écartées : un second clic sur
+   * l'arête d'en face, sur l'autre pièce, place l'axe au milieu.
+   */
+  private pickHingeEdge(pick: ModelPick, feature: HingeFeature): void {
+    if (pick.kind !== 'edge') return this.explain('Cliquez une arête droite : là où les deux pièces de la charnière se rejoignent.');
+    const line = this.displayedMesh(pick.partId)?.edges[pick.index]?.line;
+    if (!line) return this.explain('Cette arête n’est pas droite : la charnière tourne autour d’une arête droite.');
+    this.pickHingeLine(pick.partId, line, feature);
+  }
+
+  /** Arête d'une pièce voisine montrée à sa place dans l'assemblage (conception en contexte). */
+  private pickHingeContextEdge(key: Id, index: number, feature: HingeFeature): void {
+    const leaf = activeContext(this.state)?.leaves.find((l) => l.key === key);
+    const line = leaf ? this.state.display[leaf.partId]?.mesh?.edges[index]?.line : undefined;
+    if (!leaf || !line) return this.explain('Cette arête n’est pas droite : la charnière tourne autour d’une arête droite.');
+    if (leaf.member.length > 0) return this.explain('Choisissez une pièce insérée directement dans l’assemblage, pas une pièce d’un bloc.');
+    this.pickHingeLine(leaf.partId, { start: transformPoint4(leaf.local, line.start), end: transformPoint4(leaf.local, line.end) }, feature);
+  }
+
+  private pickHingeLine(partId: Id, line: { start: Vec3; end: Vec3 }, feature: HingeFeature): void {
+    const mode = this.state.mode;
+    if (mode.kind !== 'feature') return;
+    const from = mode.draft.fields.hingeFrom ?? '';
+    const cur = feature.params.axis;
+    let axis = { start: line.start, end: line.end };
+    let next = partId;
+    const dir = (a: { start: Vec3; end: Vec3 }) => normalize3(sub3(a.end, a.start));
+    // Arête d'en face, sur l'autre pièce et parallèle : l'axe passe au milieu de l'écart.
+    if (cur && from && from !== partId && from !== 'both' && length3(cross3(dir(cur), dir(line))) < 1e-3) {
+      const k = dir(line);
+      const onLine = (p: Vec3) => add3(line.start, scale3(k, dot3(sub3(p, line.start), k)));
+      const mid = (p: Vec3) => scale3(add3(p, onLine(p)), 0.5);
+      axis = { start: mid(cur.start), end: mid(cur.end) };
+      next = 'both';
+    }
+    const partner = !feature.params.partner && partId !== mode.draft.partId && findPart(this.state.doc, partId) ? { partner: { partId } } : {};
+    const updated = this.hingeWithReach({ ...feature, params: { ...feature.params, axis, ...partner } }, mode.draft.partId);
+    this.setDraftField('hingeFrom', next, { feature: updated });
+  }
+
+  /**
+   * Charnière validée : la pièce partenaire reçoit (ou met à jour) son étape « Charnière », avec le
+   * même axe (dans son repère, d'après sa place dans l'assemblage) et les mêmes cotes, côté opposé.
+   * Une ancienne partenaire perd la sienne.
+   */
+  private syncHinge(doc: CadDocument, draft: HingeFeature, partId: Id): CadDocument {
+    const hinge = this.hingeWithReach(draft, partId);
+    doc = replaceFeature(doc, hinge);
+    const before = findFeature(this.state.doc, hinge.id)?.feature;
+    const old = before?.type === 'hinge' ? before.params.partner : undefined;
+    const partner = hinge.params.partner;
+    const twinOf = (p: { partId: Id; featureId?: Id } | undefined) => {
+      const f = p?.featureId ? findPart(doc, p.partId)?.features.find((x) => x.id === p.featureId) : undefined;
+      return f?.type === 'hinge' ? f : undefined;
+    };
+    // Ancienne partenaire abandonnée : son étape liée à celle-ci disparaît.
+    const oldTwin = old && old.partId !== partner?.partId ? twinOf(old) : undefined;
+    if (oldTwin && oldTwin.params.partner?.featureId === hinge.id) {
+      doc = removeFeaturesCascade(doc, old!.partId, [oldTwin.id], featureDependencies).doc;
+      doc = this.removeHingeJoints(doc, [hinge.id, oldTwin.id]);
+    }
+    const target = partner ? findPart(doc, partner.partId) : undefined;
+    if (!partner || !target) return doc;
+    const { partner: _p, side, axis, offset, reach, partnerGap, relief: _relief, ...shared } = hinge.params;
+    const twin = twinOf(partner);
+    // Arête et décalage, dans le repère de la partenaire.
+    const toB = invertRigid4(this.placementInActive(partner.partId));
+    const axisB = axis ? this.axisIn(partner.partId, axis) : undefined;
+    const offsetB = offset ? transformDirection4(toB, offset) : undefined;
+    const bMesh = this.hingeBaseMesh(partner.partId, twin?.id);
+    const effectiveB = hingeAxis({ ...(axisB ? { axis: axisB } : {}), ...(offsetB ? { offset: offsetB } : {}) });
+    const reachB = bMesh === 'pending' ? (twin?.params.reach ?? null) : effectiveB && bMesh ? hingeReach(bMesh, effectiveB, [hinge.id, ...(twin ? [twin.id] : [])]) : null;
+    const params: HingeFeature['params'] = {
+      ...shared,
+      side: side === 'odd' ? 'even' : 'odd',
+      partner: { partId, featureId: hinge.id },
+      ...(axisB ? { axis: axisB } : {}),
+      ...(offsetB ? { offset: offsetB } : {}),
+      ...(reachB && reachB.gap > 0.05 ? { reach: reachB } : {}),
+      ...(reach ? { partnerGap: reach.gap } : {}),
+      // Le dégagement dépend des pattes de l'autre pièce : chacune garde le sien.
+      ...(twin?.params.relief !== undefined ? { relief: twin.params.relief } : {}),
+    };
+    let twinId: Id;
+    if (twin) {
+      doc = replaceFeature(doc, { ...twin, params });
+      twinId = twin.id;
+    } else {
+      const created = makeHingeFeature(doc, target, params);
+      doc = addFeature(doc, target.id, created);
+      doc = replaceFeature(doc, { ...hinge, params: { ...hinge.params, partner: { partId: partner.partId, featureId: created.id } } });
+      twinId = created.id;
+    }
+    const effectiveA = hingeAxis(hinge.params);
+    if (!effectiveA || !effectiveB) return doc;
+    return this.syncHingeJoint(doc, { partId, featureId: hinge.id, axis: effectiveA }, { partId: partner.partId, featureId: twinId, axis: effectiveB });
+  }
+
+  /** Liaisons posées par les étapes « Charnière » données (repères `axis` qui les citent). */
+  private hingeJoints(doc: CadDocument, featureIds: readonly Id[]): AssemblyJoint[] {
+    const cites = (end: JointEnd) => end.lcs.kind === 'axis' && !!end.lcs.featureId && featureIds.includes(end.lcs.featureId);
+    return (doc.assembly?.joints ?? []).filter((j) => cites(j.base) || cites(j.moving));
+  }
+
+  private removeHingeJoints(doc: CadDocument, featureIds: readonly Id[]): CadDocument {
+    for (const j of this.hingeJoints(doc, featureIds)) doc = removeJoint(doc, j.id);
+    return doc;
+  }
+
+  /**
+   * Pivot de la charnière dans l'assemblage, sur l'axe de chaque pièce (dans son repère) : les deux
+   * repères coïncident à la place où les pièces sont posées, angle 0 : rien ne bouge. Une pièce
+   * absente de l'assemblage y est insérée à la place de l'autre (même position de dessin). Le sens
+   * d'ouverture éloigne la pièce mobile de l'autre ; on l'ouvre jusqu'à 180°. Charnière déjà
+   * reliée : son pivot suit l'axe, son angle est gardé.
+   */
+  private syncHingeJoint(
+    doc: CadDocument,
+    a: { partId: Id; featureId: Id; axis: NonNullable<HingeFeature['params']['axis']> },
+    b: { partId: Id; featureId: Id; axis: NonNullable<HingeFeature['params']['axis']> },
+  ): CadDocument {
+    const lcsOf = (end: typeof a): LcsRef => ({ kind: 'axis', origin: end.axis.start, direction: sub3(end.axis.end, end.axis.start), featureId: end.featureId });
+    if (length3(sub3(a.axis.end, a.axis.start)) < 1e-9) return doc;
+    // Centres des deux pièces dans le repère de la pièce active (celle de `a`).
+    const center = (partId: Id) => {
+      const box = this.state.display[partId]?.result?.analysis?.bbox;
+      if (!box) return null;
+      const c = scale3({ x: box.min.x + box.max.x, y: box.min.y + box.max.y, z: box.min.z + box.max.z }, 0.5);
+      return transformPoint4(this.placementInActive(partId), c);
+    };
+    // Sens d'ouverture : un petit tour qui éloigne le centre de la pièce mobile de celui de l'autre,
+    // compté autour de l'axe de la pièce de référence.
+    const opening = (moving: typeof a, base: typeof a): [number, number] => {
+      const cm = center(moving.partId);
+      const cb = center(base.partId);
+      if (!cm || !cb) return [-180, 180];
+      // L'axe de b, ramené dans le repère actif, est celui de a (même sens) : l'axe Z de la référence.
+      const axis = a.axis;
+      const k = normalize3(sub3(axis.end, axis.start));
+      const v = sub3(cm, axis.start);
+      const t = Math.PI / 6;
+      const turned = add3(add3(scale3(v, Math.cos(t)), scale3(cross3(k, v), Math.sin(t))), scale3(k, dot3(k, v) * (1 - Math.cos(t))));
+      return length3(sub3(add3(axis.start, turned), cb)) >= length3(sub3(cm, cb)) ? [0, 180] : [-180, 0];
+    };
+    const existing = this.hingeJoints(doc, [a.featureId, b.featureId])[0];
+    if (existing) {
+      const movingPart = doc.assembly?.instances.find((i) => i.id === existing.moving.instanceId)?.partId ?? b.partId;
+      const [m, base] = movingPart === a.partId ? [a, b] : [b, a];
+      return updateJoint(doc, existing.id, (j) => ({ ...j, base: { ...j.base, lcs: lcsOf(base) }, moving: { ...j.moving, lcs: lcsOf(m) }, angleLimits: opening(m, base) }));
+    }
+    const instanceFor = (partId: Id, like: Id): Id => {
+      const found = doc.assembly?.instances.find((i) => i.partId === partId && !i.subassemblyId);
+      if (found) return found.id;
+      // Posée comme l'autre pièce : les deux gardent leur place de dessin l'une par rapport à l'autre.
+      const other = doc.assembly?.instances.find((i) => i.partId === like && !i.subassemblyId);
+      const added = addInstance(doc, partId, other ? { ...other.position } : { x: 0, y: 0, z: 0 });
+      doc = other?.rotation ? updateInstance(added.doc, added.instanceId, (i) => ({ ...i, rotation: { ...other.rotation! } })) : added.doc;
+      return added.instanceId;
+    };
+    // La pièce où la charnière a été créée tient l'autre (la boîte tient son couvercle).
+    const base = instanceFor(a.partId, b.partId);
+    const moving = instanceFor(b.partId, a.partId);
+    const added = addJoint(doc, { kind: 'revolute', base: { instanceId: base, lcs: lcsOf(a) }, moving: { instanceId: moving, lcs: lcsOf(b) }, flip: true, angle: 0, offset: 0, angleLimits: opening(b, a) });
+    const name = `Charnière ${findPart(added.doc, a.partId)?.name ?? ''} – ${findPart(added.doc, b.partId)?.name ?? ''}`.trim();
+    return updateJoint(added.doc, added.jointId, (j) => ({ ...j, name }));
+  }
+
   /** Clic dans la vue pendant l'édition d'une répétition : l'arête cliquée devient la direction ou l'axe. */
   private pickPatternAxis(pick: ModelPick, feature: PatternFeature): void {
     const mode = this.state.mode;
@@ -2382,7 +2638,9 @@ export class AppController {
   updateDraft(change: (feature: Feature) => Feature): void {
     const mode = this.state.mode;
     if (mode.kind !== 'feature') return;
-    this.set({ mode: { kind: 'feature', draft: { ...mode.draft, feature: change(mode.draft.feature) } } });
+    let feature = change(mode.draft.feature);
+    if (feature.type === 'hinge') feature = this.hingeWithReach(feature, mode.draft.partId);
+    this.set({ mode: { kind: 'feature', draft: { ...mode.draft, feature } } });
     void this.previewDraft();
   }
 
@@ -2402,7 +2660,9 @@ export class AppController {
     const { [name]: _old, ...others } = result.feature.expressions ?? {};
     const expressions = expressionNames(text).length > 0 ? { ...others, [name]: text.trim() } : others;
     const { expressions: _e, ...bare } = result.feature;
-    const feature = (Object.keys(expressions).length ? { ...bare, expressions } : bare) as Feature;
+    let feature = (Object.keys(expressions).length ? { ...bare, expressions } : bare) as Feature;
+    // Charnière : l'écart de l'axe aux pièces suit l'axe, son décalage et la pièce partenaire.
+    if (feature.type === 'hinge') feature = this.hingeWithReach(feature, mode.draft.partId);
     this.set({ mode: { kind: 'feature', draft: { ...mode.draft, feature, fields, errors } } });
     void this.previewDraft();
   }
@@ -2439,6 +2699,7 @@ export class AppController {
       if (sheet) doc = { ...doc, materials: [...(doc.materials ?? []), { ...sheet }] };
       doc = pruneSheets(doc);
     }
+    if (draft.feature.type === 'hinge') doc = this.syncHinge(doc, draft.feature, draft.partId);
     // Comme dans FreeCAD, l'esquisse utilisée par un nouveau volume est masquée (elle reste dans l'historique).
     if (draft.isNew) {
       for (const dep of featureDependencies(draft.feature)) {

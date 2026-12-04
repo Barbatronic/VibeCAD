@@ -67,6 +67,8 @@ export type FeatureIssueCode =
   | 'SERVO_TARGET_LOST'
   | 'SERVO_NOT_ROUND'
   | 'SERVO_REMOVES_NOTHING'
+  | 'HINGE_WITHOUT_SOLID'
+  | 'HINGE_DETACHED'
   | 'BLEND_FAILED'
   | 'SHEET_REQUIRED'
   | 'SHEET_ALREADY'
@@ -163,6 +165,8 @@ export const ISSUE_MESSAGES: Record<FeatureIssueCode, string> = {
   SERVO_TARGET_LOST: 'Le bord rond ou l’élément d’esquisse qui centre la cannelure n’existe plus : cliquez un autre bord rond, ou choisissez un point d’esquisse.',
   SERVO_NOT_ROUND: 'Le bord choisi n’est pas rond : cliquez le bord circulaire d’un bossage ou d’un trou.',
   SERVO_REMOVES_NOTHING: 'La cannelure ne touche pas la pièce : vérifiez l’emplacement et le sens (« Côté opposé »).',
+  HINGE_WITHOUT_SOLID: 'La charnière s’accroche à la pièce : créez d’abord son volume (une extrusion).',
+  HINGE_DETACHED: 'Des charnons ne touchent pas la pièce : posez l’axe sur une arête de la pièce, là où elle rejoint l’autre pièce.',
   MIRROR_NOTHING_ADDED: 'La copie symétrique se superpose à la pièce : rien n’a changé. Choisissez un autre plan (par exemple une face du bord).',
   REFERENCE_LOST:
     'Une arête reprise de la pièce n’existe plus : elle garde sa dernière position. Supprimez-la de l’esquisse ou reprenez une autre arête.',

@@ -30,6 +30,7 @@ import type {
   MoveFeature,
   HoleFeature,
   ServoFeature,
+  HingeFeature,
   ServoTarget,
   PlaneFeature,
   AxisFeature,
@@ -89,6 +90,7 @@ const FEATURE_PREFIX: Record<FeatureType, string> = {
   move: 'Déplacement',
   hole: 'Perçage',
   servo: 'Cannelure servo',
+  hinge: 'Charnière',
   plane: 'Plan',
   axis: 'Axe',
   sheet: 'Tôle',
@@ -370,7 +372,7 @@ export function nextFeatureName(part: Part, type: FeatureType): string {
 }
 
 export function newFeatureId(doc: CadDocument, type: FeatureType): Id {
-  const prefix = { sketch: 'sk', extrude: 'ex', pocket: 'po', engrave: 'gr', revolve: 're', 'imported-solid': 'im', fillet: 'fi', chamfer: 'ch', pattern: 'pa', mirror: 'mi', primitive: 'pr', shell: 'sh', loft: 'lo', sweep: 'sw', split: 'sp', draft: 'dp', thicken: 'th', gear: 'ge', beam: 'bm', move: 'mv', hole: 'ho', servo: 'sv', plane: 'pl', axis: 'ax', sheet: 'st', flange: 'fl', fold: 'fo', image: 'img' }[type];
+  const prefix = { sketch: 'sk', extrude: 'ex', pocket: 'po', engrave: 'gr', revolve: 're', 'imported-solid': 'im', fillet: 'fi', chamfer: 'ch', pattern: 'pa', mirror: 'mi', primitive: 'pr', shell: 'sh', loft: 'lo', sweep: 'sw', split: 'sp', draft: 'dp', thicken: 'th', gear: 'ge', beam: 'bm', move: 'mv', hole: 'ho', servo: 'sv', hinge: 'hg', plane: 'pl', axis: 'ax', sheet: 'st', flange: 'fl', fold: 'fo', image: 'img' }[type];
   return createId(prefix, allIds(doc));
 }
 
@@ -534,6 +536,16 @@ export function makeServoFeature(doc: CadDocument, part: Part, target?: ServoTar
     type: 'servo',
     name: nextFeatureName(part, 'servo'),
     params: { standard: 'mg90s', teeth: 21, tipDiameter: 5.25, rootDiameter: 4.4, depth: 3, screwDiameter: 2.8, reversed: false, ...(target ? { target } : {}) },
+  };
+}
+
+/** Charnière à 5 charnons Ø 6, jeu 0,4, trou Ø 2 pour un axe en filament de 1,75 mm. */
+export function makeHingeFeature(doc: CadDocument, part: Part, params: Partial<HingeFeature['params']> = {}): HingeFeature {
+  return {
+    id: newFeatureId(doc, 'hinge'),
+    type: 'hinge',
+    name: nextFeatureName(part, 'hinge'),
+    params: { knuckles: 5, diameter: 6, clearance: 0.4, pinDiameter: 2, side: 'odd', ...params },
   };
 }
 
