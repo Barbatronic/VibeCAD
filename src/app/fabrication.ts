@@ -136,10 +136,25 @@ export function amsSlots(doc: CadDocument, settings: FabricationSettings['print'
 const sameTag = (t: FaceTag, r: FaceRef) =>
   t.featureId === r.featureId && t.role === r.role && (t.entityId ?? null) === (r.entityId ?? null) && (t.index ?? null) === (r.index ?? null);
 
-/** Normale sortante d'une face plane désignée (null si elle n'existe plus ou n'est pas plane). */
-export function faceNormal(mesh: MeshData, ref: FaceRef): Vec3 | null {
-  const face = mesh.faces.find((f) => f.plane && f.tags.some((t) => sameTag(t, ref)));
-  return face?.plane?.normal ?? null;
+/**
+ * Normale sortante d'une face plane désignée (null si elle n'existe plus ou n'est pas plane).
+ * Plusieurs faces portent l'étiquette (rebords de tôlerie, symétries) : celle dont la normale est
+ * la plus proche de `hint`, la normale notée au moment du choix.
+ */
+export function faceNormal(mesh: MeshData, ref: FaceRef, hint?: Vec3): Vec3 | null {
+  let best: Vec3 | null = null;
+  let bestDot = -Infinity;
+  for (const f of mesh.faces) {
+    if (!f.plane || !f.tags.some((t) => sameTag(t, ref))) continue;
+    const n = f.plane.normal;
+    if (!hint) return n;
+    const dot = n.x * hint.x + n.y * hint.y + n.z * hint.z;
+    if (dot > bestDot) {
+      bestDot = dot;
+      best = n;
+    }
+  }
+  return best;
 }
 
 /**
@@ -156,7 +171,7 @@ export function printItemOf(print: FabricationSettings['print'] | undefined, par
 
 /** Sens d'impression dans le repère de la pièce (le haut du plateau) : opposé à la face posée dessous ; null : +Z. */
 export function printUp(mesh: MeshData, item: PrintItem | undefined): Vec3 | null {
-  const n = item?.downFace ? faceNormal(mesh, item.downFace) : null;
+  const n = item?.downFace ? faceNormal(mesh, item.downFace, item.downNormal) : null;
   if (!n) return null;
   const len = Math.hypot(n.x, n.y, n.z) || 1;
   return { x: -n.x / len, y: -n.y / len, z: -n.z / len };
@@ -349,7 +364,7 @@ export function printLayout(
       const analysis = variant ? variant.analysis : analysisOf(item.partId);
       let rotation: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
       if (item.downFace) {
-        const n = faceNormal(mesh, item.downFace);
+        const n = faceNormal(mesh, item.downFace, item.downNormal);
         if (n) rotation = rotationToDown(n);
         else if (!faceWarned) {
           faceWarned = true;

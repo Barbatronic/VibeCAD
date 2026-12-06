@@ -5,6 +5,7 @@
  */
 import type { RenderSettings } from './render';
 import type { PlaneName } from '../math/frame';
+import type { Vec3 } from '../math/vec';
 import type { FastenerKind, MetricSize } from './fasteners';
 import type { MaterialSheet } from './material-sheets';
 
@@ -63,6 +64,11 @@ export interface PrintItem {
   copies: number;
   scale: number;
   downFace?: FaceRef;
+  /**
+   * Normale sortante de la face posée, dans le repère de la pièce, au moment du choix : départage
+   * les faces opposées qui portent la même étiquette (rebords de tôlerie, symétries).
+   */
+  downNormal?: Vec3;
   /** Série d'essais : une version de la pièce par valeur d'un paramètre du projet. */
   series?: PrintSeries;
 }
@@ -103,6 +109,8 @@ export interface LaserItem {
   partId: Id;
   copies: number;
   face?: FaceRef;
+  /** Normale sortante de la face du contour au moment du choix (départage les faces opposées de même étiquette). */
+  faceNormal?: Vec3;
   materialId?: Id;
 }
 

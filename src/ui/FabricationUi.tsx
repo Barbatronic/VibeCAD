@@ -144,7 +144,7 @@ function LaserSection() {
                   {data.mode === i.partId ? 'Cliquez une face…' : 'Face du contour'}
                 </Button>
                 {i.face ? (
-                  <button type="button" class="tl-link" onClick={() => setItem(i.partId, ({ face: _f, ...rest }) => rest, `Contour par défaut de « ${i.name} »`)}>
+                  <button type="button" class="tl-link" onClick={() => setItem(i.partId, ({ face: _f, faceNormal: _n, ...rest }) => rest, `Contour par défaut de « ${i.name} »`)}>
                     plus grande face
                   </button>
                 ) : (
@@ -451,7 +451,7 @@ function PrintItemPanel() {
             {data.picking ? 'Cliquez une face…' : 'Face du dessous'}
           </Button>
           {i.downFace ? (
-            <button type="button" class="tl-link" onClick={() => set({ downFace: undefined }, `Orientation d’origine de « ${data.name} »`)}>
+            <button type="button" class="tl-link" onClick={() => set({ downFace: undefined, downNormal: undefined }, `Orientation d’origine de « ${data.name} »`)}>
               orientation d’origine
             </button>
           ) : null}
