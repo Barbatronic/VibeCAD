@@ -1287,6 +1287,7 @@ textarea {
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   font-size: 13px;
+  overflow: hidden;
 }
 
 .level-back {
@@ -1308,8 +1309,38 @@ textarea {
 }
 
 .level-back svg {
+  flex: none;
   width: 14px;
   height: 14px;
+}
+
+/* Chemin trop long pour la largeur : le niveau ouvert reste lisible, le reste se raccourcit. */
+.level-bar > * {
+  flex: none;
+}
+
+/* « Principal » se réduit d'abord à sa flèche, puis les niveaux intermédiaires se raccourcissent. */
+.level-bar > #as-back {
+  flex: 0 1000 auto;
+  min-width: 22px;
+  overflow: hidden;
+}
+
+.level-back-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.level-back.level-up {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 1.6em;
+  padding: 2px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .level-sep {
@@ -1323,8 +1354,9 @@ textarea {
   color: var(--accent);
 }
 
-.level-name {
-  min-width: 0;
+.level-bar > .level-name {
+  flex: none;
+  max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

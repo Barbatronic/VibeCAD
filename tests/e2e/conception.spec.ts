@@ -83,6 +83,26 @@ test('ensemble dans un ensemble : rangé par le menu, en retrait dans l’arbre,
   // Ouvert dans l'assemblage : le fil montre tout le chemin, et ouvre un niveau intermédiaire.
   await page.evaluate((id) => (window as any).vibecad.controller.openEnsemble(id), ids[1]);
   await expect(page.locator('.level-bar')).toContainText('Principal›Ensemble 1›Ensemble 2');
+  // Noms longs : le niveau ouvert reste entier dans la barre, les autres se raccourcissent.
+  await page.evaluate((ids) => {
+    const c = (window as any).vibecad.controller;
+    c.renameEnsemble(ids[0], 'Cadre de façade complet');
+    c.renameEnsemble(ids[1], 'EnsembleLargeur');
+  }, ids);
+  await expect(page.locator('.level-bar .level-name')).toHaveText('EnsembleLargeur');
+  const fit = await page.evaluate(() => {
+    const bar = document.querySelector('.level-bar')!.getBoundingClientRect();
+    const name = document.querySelector('.level-bar .level-name') as HTMLElement;
+    return { inside: name.getBoundingClientRect().right <= bar.right + 0.5, whole: name.scrollWidth <= name.clientWidth };
+  });
+  expect(fit).toEqual({ inside: true, whole: true });
+  // Les deux renommages défaits : la suite retrouve « Ensemble 1 » et l'imbrication en tête de l'historique.
+  await page.evaluate(() => {
+    const c = (window as any).vibecad.controller;
+    c.undo();
+    c.undo();
+  });
+  await expect(page.locator('.level-bar .level-name')).toHaveText('Ensemble 2');
   await page.locator('.level-bar .level-up', { hasText: 'Ensemble 1' }).click();
   await expect.poll(() => appState(page, (s) => s.doc.editingSubassembly ?? null)).toBe(ids[0]);
 

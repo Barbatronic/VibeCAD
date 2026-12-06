@@ -665,7 +665,7 @@ function PartsSection() {
           <div class="level-bar" role="navigation" aria-label="Niveau de l’assemblage">
             <button type="button" id="as-back" class="level-back" onClick={() => c.editSubassembly(null)} title="Revenir à l’assemblage principal">
               <Icon name="chevron-left" />
-              Principal
+              <span class="level-back-label">Principal</span>
             </button>
             {ensemblePath(closed, openLevel).map((id, i, all) =>
               i < all.length - 1
@@ -678,7 +678,7 @@ function PartsSection() {
                 : [
                     <span key={`s${id}`} class="level-sep">›</span>,
                     <Icon key="i" name="group" class="folder-icon" />,
-                    <strong key={id} class="level-name">{levelName(id)}</strong>,
+                    <strong key={id} class="level-name" title={levelName(id)}>{levelName(id)}</strong>,
                   ],
             )}
           </div>
