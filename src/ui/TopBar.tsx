@@ -111,6 +111,7 @@ function FileMenu() {
           {item('open', 'Ouvrir…', () => void c.showOpenDialog(), 'Ctrl+O')}
           {item('save', 'Enregistrer', () => void c.save(), 'Ctrl+S')}
           {item('export', 'Enregistrer sous… (fichier)', () => void c.saveAs(), 'Ctrl+Maj+S')}
+          {item('copy', 'Lien d’ouverture…', () => c.setDialog({ kind: 'open-link' }))}
           {canVersions ? item('branch', 'Versions', () => c.setWorkspace('versions')) : null}
           <div class="menu-sep" role="separator" />
           {item('export', 'Exporter… (STEP, 3MF, STL, GLB)', () => c.showExportDialog(), undefined, !exportOk)}

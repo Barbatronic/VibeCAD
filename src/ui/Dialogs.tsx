@@ -6,6 +6,7 @@ import { APP_NAME, APP_TAGLINE, APP_VERSION } from '../meta';
 import { useAppState, useController } from './context';
 import { Button, Callout, IconButton, Segmented } from './components/controls';
 import { LEVELS } from '../app/levels';
+import { openLink, openLinkMarkdown, projectFileUrl } from '../app/open-link';
 import type { ExportFormat, ThemeChoice } from '../app/state';
 import { Icon } from './icons';
 import { Modal } from './components/modal';
@@ -388,6 +389,71 @@ function SlicerHelpDialog() {
   );
 }
 
+/** Lien d'ouverture : l'adresse d'un fichier en ligne donne un lien qui l'ouvre dans l'application. */
+function OpenLinkDialog() {
+  const c = useController();
+  const [source, setSource] = useState('');
+  const [copied, setCopied] = useState<string | null>(null);
+  const close = () => c.setDialog(null);
+  const valid = source.trim() !== '' && projectFileUrl(source) !== null;
+  const link = valid ? openLink(globalThis.location.href, source) : '';
+  const markdown = valid ? openLinkMarkdown(link, `Ouvrir dans ${APP_NAME}`) : '';
+  const copy = (what: string, text: string) =>
+    void navigator.clipboard.writeText(text).then(
+      () => setCopied(what),
+      () => c.toast('error', 'Copie refusée par le navigateur.'),
+    );
+  const row = (what: string, label: string, text: string) => (
+    <div class="field">
+      <span class="field-label">{label}</span>
+      <div class="library-add">
+        <input type="text" class="input" readOnly value={text} aria-label={label} onFocus={(e) => (e.target as HTMLInputElement).select()} />
+        <Button icon="copy" onClick={() => copy(what, text)}>
+          {copied === what ? 'Copié' : 'Copier'}
+        </Button>
+      </div>
+    </div>
+  );
+  return (
+    <Modal
+      title="Lien d’ouverture"
+      onClose={close}
+      wide
+      footer={
+        <>
+          <Button onClick={close}>Fermer</Button>
+          <Button variant="primary" icon="open" disabledReason={valid ? null : 'Indiquez l’adresse d’un fichier.'} onClick={() => void c.openFromLink(source)}>
+            Ouvrir
+          </Button>
+        </>
+      }
+    >
+      <div class="field">
+        <span class="field-label">Adresse du fichier {NATIVE_EXTENSION}</span>
+        <input
+          type="url"
+          class="input"
+          aria-label={`Adresse du fichier ${NATIVE_EXTENSION}`}
+          placeholder={`https://github.com/compte/depot/blob/main/projet${NATIVE_EXTENSION}`}
+          value={source}
+          onInput={(e) => {
+            setSource((e.target as HTMLInputElement).value);
+            setCopied(null);
+          }}
+        />
+        <p class="field-help">Dépôt GitHub public ou adresse https. Lien sur une branche : dernière version ; lien sur un commit : version figée.</p>
+      </div>
+      {source.trim() !== '' && !valid ? <Callout kind="warning">Adresse non reconnue : copiez l’adresse du fichier affichée par GitHub.</Callout> : null}
+      {valid ? (
+        <>
+          {row('link', 'Lien', link)}
+          {row('markdown', 'Markdown (README)', markdown)}
+        </>
+      ) : null}
+    </Modal>
+  );
+}
+
 function AboutDialog() {
   const c = useController();
   const open = useAppState((s) => s.dialog?.kind === 'about');
@@ -584,6 +650,8 @@ export function Dialogs() {
       return <ProblemDialog />;
     case 'about':
       return <AboutDialog />;
+    case 'open-link':
+      return <OpenLinkDialog />;
     case 'choose-level':
       return <ChooseLevelDialog />;
     case 'preferences':

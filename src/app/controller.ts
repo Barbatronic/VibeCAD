@@ -132,6 +132,7 @@ import { bakedPose, emptyTimeline, frameTimes, isAnimated, moveKey, putKey, remo
 import { axisValues, checkPoints, cIdentifier, forwardOrder, invertLaw, lawCsv, lawHeader, lawPoint, type LawLabel } from './control-law';
 import { massOf, partMaterial, partMaterialId } from '../domain/part-material';
 import { createId, nextLocalId } from '../domain/ids';
+import { fileNameFromUrl, OPEN_PARAM, projectFileUrl } from './open-link';
 import { engraveSteps, paintFace } from '../domain/paint';
 import { assignSheet, catalogueText, engraveColors, importSheetsFor, pruneSheets, setEngraveColor, setPaint, sheetOf, STARTER_MATERIALS, readCatalogue, removeSheet, sheetProblems, toSheet, updateSheet, type MaterialSheet } from '../domain/material-sheets';
 import { activeContext, CONTEXT_PREFIX, contextOf, frameInFrame, syncContexts } from './assembly-context';
@@ -273,7 +274,9 @@ export class AppController {
       .catch((err: Error) => {
         this.set({ kernel: { status: 'error', message: err.message } });
       });
-    await this.restoreLastSession();
+    // Lien d'ouverture (?open=adresse) : le projet en ligne remplace la reprise de la dernière session.
+    const linked = takeOpenParam();
+    if (!linked || !(await this.openFromLink(linked))) await this.restoreLastSession();
     if (this.deps.projects) void requestPersistentStorage();
     const mascot = await this.deps.projects?.getSetting<{ hidden?: boolean; collapsed?: boolean }>('mascot').catch(() => undefined);
     if (mascot) this.set({ mascot: { ...this.state.mascot, hidden: mascot.hidden ?? true, collapsed: !!mascot.collapsed } });
@@ -929,13 +932,13 @@ export class AppController {
     this.afterChange();
   }
 
-  private loadFromText(text: string, meta: { savedAt: string | null; dirty: boolean; file?: SaveTarget }): boolean {
+  private loadFromText(text: string, meta: { savedAt: string | null; dirty: boolean; file?: SaveTarget }, adjust?: (doc: CadDocument) => CadDocument): boolean {
     const parsed = parseNativeFile(text);
     if (!parsed.ok) {
       this.set({ dialog: { kind: 'problem', title: 'Impossible d’ouvrir ce projet', message: parsed.error, details: parsed.details } });
       return false;
     }
-    this.loadDocument(parsed.doc, { ...meta, versions: parsed.history });
+    this.loadDocument(adjust ? adjust(parsed.doc) : parsed.doc, { ...meta, versions: parsed.history });
     if (parsed.migratedFrom !== null) this.toast('info', `Projet converti depuis le format ${parsed.migratedFrom}. Enregistrez-le pour garder la nouvelle version.`);
     if (parsed.warnings.length > 0) this.toast('info', `Le projet a été ouvert avec ${parsed.warnings.length} avertissement(s).`, { detail: parsed.warnings.join('\n') });
     void verifyResources(parsed.doc.resources).then((altered) => {
@@ -2596,6 +2599,7 @@ export class AppController {
     else if (d.action === 'open-project' && d.payload) void this.openProject(d.payload, true);
     else if (d.action === 'open-draft' && d.payload) void this.openAutosaveDraft(d.payload, true);
     else if (d.action === 'open-file') void this.openFile(true);
+    else if (d.action === 'open-link' && d.payload) void this.openFromLink(d.payload, true);
   }
 
   newProject(force = false): void {
@@ -2628,6 +2632,37 @@ export class AppController {
     if (!rec) return;
     const saved = await this.deps.projects?.getProject(projectId);
     if (this.loadFromText(rec.text, { savedAt: saved?.savedAt ?? null, dirty: true })) this.toast('success', 'Brouillon récupéré. Pensez à l’enregistrer.');
+  }
+
+  /**
+   * Ouvre un projet publié en ligne (lien d'ouverture, dépôt GitHub public). Il n'est pas enregistré
+   * dans le navigateur tant que l'utilisateur ne l'enregistre pas ; si une copie du même projet y
+   * existe déjà, il reçoit un nouvel identifiant pour que Ctrl+S ne la remplace pas.
+   */
+  async openFromLink(source: string, force = false): Promise<boolean> {
+    const url = projectFileUrl(source);
+    const name = fileNameFromUrl(url ?? source);
+    if (!url) {
+      this.set({ dialog: { kind: 'problem', title: 'Impossible d’ouvrir ce lien', message: 'Adresse non reconnue : indiquez l’adresse https d’un fichier .vibecad (par exemple https://github.com/compte/dépôt/blob/main/projet.vibecad).', details: [source] } });
+      return false;
+    }
+    if (!force && this.guardUnsaved('open-link', source)) return false;
+    let text: string;
+    try {
+      const res = await fetch(url, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(res.status === 404 ? 'Fichier introuvable (dépôt privé, branche ou chemin erroné).' : `Réponse du serveur : ${res.status} ${res.statusText}`);
+      text = await res.text();
+    } catch (err) {
+      const message = err instanceof TypeError ? 'Téléchargement impossible : pas de connexion, ou le site n’autorise pas la lecture depuis une autre page.' : (err as Error).message;
+      this.set({ dialog: { kind: 'problem', title: `Impossible d’ouvrir « ${name} »`, message, details: [url] } });
+      return false;
+    }
+    const existing = new Set((await this.deps.projects?.listProjects().catch(() => []))?.map((p) => p.id) ?? []);
+    const adjust = (doc: CadDocument) => (existing.has(doc.id) ? { ...doc, id: createId('doc', existing) } : doc);
+    if (!this.loadFromText(text, { savedAt: null, dirty: false, file: { name } }, adjust)) return false;
+    this.set({ dialog: null });
+    this.toast('success', `« ${name} » ouvert depuis le lien.`);
+    return true;
   }
 
   async deleteProject(id: Id): Promise<void> {
@@ -6269,4 +6304,17 @@ function jointZeroed(doc: CadDocument, jointId: Id): CadDocument | null {
       if (d) out = { ...out, simulation: { ...out.simulation!, mechanism: { ...study, from: study.from - d, to: study.to - d } } };
     }
     return out;
+}
+
+/** Lit puis retire de l'adresse le paramètre ?open= (une actualisation ne rouvre pas le fichier). */
+function takeOpenParam(): string | null {
+  const loc = globalThis.location;
+  if (!loc) return null;
+  const params = new URLSearchParams(loc.search);
+  const value = params.get(OPEN_PARAM);
+  if (!value) return null;
+  params.delete(OPEN_PARAM);
+  const rest = params.toString();
+  globalThis.history?.replaceState(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash}`);
+  return value;
 }
