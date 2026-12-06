@@ -82,8 +82,24 @@ const sameTag = (t: FaceTag, r: FaceRef) =>
   t.featureId === r.featureId && t.role === r.role && (t.entityId ?? null) === (r.entityId ?? null) && (t.index ?? null) === (r.index ?? null);
 
 /** Rang de la face plate désignée par une référence (−1 si elle n'existe plus). */
-export function findPlanarFace(mesh: MeshData, ref: FaceRef): number {
-  return mesh.faces.findIndex((f) => f.plane && f.tags.some((t) => sameTag(t, ref)));
+/**
+ * Face plane désignée (−1 si elle n'existe plus). Plusieurs faces portent l'étiquette (rebords de
+ * tôlerie, symétries) : celle dont la normale est la plus proche de `hint`, notée au choix.
+ */
+export function findPlanarFace(mesh: MeshData, ref: FaceRef, hint?: Vec3): number {
+  let best = -1;
+  let bestDot = -Infinity;
+  mesh.faces.forEach((f, i) => {
+    if (best >= 0 && !hint) return;
+    if (!f.plane || !f.tags.some((t) => sameTag(t, ref))) return;
+    const n = f.plane.normal;
+    const dot = hint ? n.x * hint.x + n.y * hint.y + n.z * hint.z : 0;
+    if (dot > bestDot) {
+      bestDot = dot;
+      best = i;
+    }
+  });
+  return best;
 }
 
 export function loopArea(loop: Loop): number {
@@ -320,7 +336,7 @@ export function laserLayout(
     // pose donc sur sa face opposée à la gravure, qui se retrouve dessus, face au laser (sans miroir).
     const engravings = engravingsOf(item.partId);
     const up = engravings[0]?.normal;
-    const faceIndex = item.face ? findPlanarFace(mesh, item.face) : up ? largestPlanarFace(mesh, { x: -up.x, y: -up.y, z: -up.z }) : largestPlanarFace(mesh);
+    const faceIndex = item.face ? findPlanarFace(mesh, item.face, item.faceNormal) : up ? largestPlanarFace(mesh, { x: -up.x, y: -up.y, z: -up.z }) : largestPlanarFace(mesh);
     if (item.copies > 0 && faceIndex < 0) {
       warnings.push(`« ${part.name} » : la face choisie pour le contour n’existe plus ; choisissez-en une autre.`);
       continue;

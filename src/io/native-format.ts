@@ -5,6 +5,7 @@
  * dépendances, unités, noms) et les ressources géométriques des imports (STEP embarqués).
  * Aucun objet du noyau n'est sérialisé : la géométrie est reconstruite à l'ouverture.
  */
+import type { Vec3 } from '../math/vec';
 import { readRenderSettings } from '../domain/render';
 import { sheetProblems, toSheet } from '../domain/material-sheets';
 import { PART_MATERIALS } from '../domain/part-material';
@@ -408,8 +409,15 @@ function readPrintItem(v: Validator, raw: unknown, ip: string): PrintItem {
     copies: num(v, io, 'copies', ip, { min: 0, integer: true }),
     scale: num(v, io, 'scale', ip, { min: 0 }),
     ...(io.downFace !== undefined ? { downFace: readFaceRef(v, io.downFace, `${ip}.downFace`) } : {}),
+    ...(io.downNormal !== undefined ? { downNormal: readDownNormal(v, io.downNormal, `${ip}.downNormal`) } : {}),
     ...(io.series !== undefined ? { series: readSeries(v, io.series, `${ip}.series`) } : {}),
   };
+}
+
+/** Normale notée au choix d'une face (pose d'impression, contour laser). */
+function readDownNormal(v: Validator, raw: unknown, path: string): Vec3 {
+  const o = obj(v, raw, path) ?? {};
+  return { x: num(v, o, 'x', path), y: num(v, o, 'y', path), z: num(v, o, 'z', path) };
 }
 
 const SERIES_MODES = ['range', 'around', 'list'] as const;
@@ -682,6 +690,7 @@ function readLaser(v: Validator, la: Record<string, unknown>, path: string, part
           partId: str(v, io, 'partId', ip),
           copies: num(v, io, 'copies', ip, { min: 0, integer: true }),
           ...(io.face !== undefined ? { face: readFaceRef(v, io.face, `${ip}.face`) } : {}),
+          ...(io.faceNormal !== undefined ? { faceNormal: readDownNormal(v, io.faceNormal, `${ip}.faceNormal`) } : {}),
           ...(materialId && materialIds.has(materialId) ? { materialId } : {}),
         };
       })

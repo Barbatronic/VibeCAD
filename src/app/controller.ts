@@ -71,7 +71,7 @@ import type { FeatureDraft, FieldUpdate } from '../features/panel-types';
 import { FEATURE_DEFINITIONS, featureDependencies } from '../features/registry';
 import { moveDefinition } from '../features/move/definition';
 import { servoTargetInSketch } from '../features/servo/definition';
-import { pickFaceReference } from '../features/sketch/support';
+import { pickFaceReference, pickPlanarFaceReference } from '../features/sketch/support';
 import type { GeometryClient } from '../geometry/client';
 import type { ExportPlacement, MeasureTarget, PartResult, VariantZone } from '../geometry/protocol';
 import type { VariantMark } from '../features/series-mark';
@@ -4977,8 +4977,8 @@ export class AppController {
       s.doc.parts.filter((p) => this.hasSolid(p.id)),
       (id) => s.display[id]?.mesh,
       (id, mesh) => {
-        const ref = laser.find((i) => i.partId === id)?.face;
-        return ref ? findPlanarFace(mesh, ref) : -1;
+        const item = laser.find((i) => i.partId === id);
+        return item?.face ? findPlanarFace(mesh, item.face, item.faceNormal) : -1;
       },
     );
     for (const w of res.warnings) this.toast('info', w);
@@ -5176,12 +5176,14 @@ export class AppController {
     // Plateau : la face cliquée est celle du maillage affiché (une version d'essai a ses propres faces).
     const copy = Number(pick.partId.split(':')[2] ?? 0);
     const shown = this.state.fabricationTab === 'print' ? this.printLayout().placements.find((p) => p.partId === partId && p.copy === copy)?.mesh : undefined;
-    const face = (shown ?? this.state.display[partId]?.mesh)?.faces[pick.index];
-    if (!part || !face) return;
+    const faces = (shown ?? this.state.display[partId]?.mesh)?.faces;
+    const face = faces?.[pick.index];
+    if (!part || !faces || !face) return;
     if (!face.plane && mode.purpose !== 'zone') return this.explain('Choisissez une face plate.');
-    const ref = pickFaceReference(face.tags, part);
+    // Une étiquette qui ne désigne que des faces de ce sens : la pièce se pose bien sur la face cliquée.
+    const ref = pickPlanarFaceReference(faces, pick.index, part);
     if (!ref) return;
-    if (mode.purpose === 'print') this.updatePrintItem(partId, { downFace: ref }, `Poser « ${part.name} » sur une autre face`);
+    if (mode.purpose === 'print') this.updatePrintItem(partId, { downFace: ref, downNormal: face.plane ? { ...face.plane.normal } : undefined }, `Poser « ${part.name} » sur une autre face`);
     else if (mode.purpose === 'mark') {
       const series = this.currentPlate().items.find((i) => i.partId === partId)?.series;
       if (series) this.setPrintSeries(partId, { ...series, mark: { height: series.mark?.height ?? 5, depth: series.mark?.depth ?? 0.4, face: ref } });
@@ -5190,7 +5192,7 @@ export class AppController {
       if (series) this.setPrintSeries(partId, { ...series, zone: { face: ref, margin: series.zone?.margin ?? 3 } });
     } else
       this.updateFabrication(
-        (f) => ({ ...f, laser: { ...f.laser, items: f.laser.items.map((i) => (i.partId === partId ? { ...i, face: ref } : i)) } }),
+        (f) => ({ ...f, laser: { ...f.laser, items: f.laser.items.map((i) => (i.partId === partId ? { ...i, face: ref, ...(face.plane ? { faceNormal: { ...face.plane.normal } } : {}) } : i)) } }),
         `Contour de découpe de « ${part.name} »`,
       );
     this.set({ mode: model });
