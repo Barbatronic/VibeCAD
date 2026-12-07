@@ -6,7 +6,7 @@ import { OperationField, PreviewStatus, withParams } from '../../ui/components/f
 import { useAppState } from '../../ui/context';
 import { Icon } from '../../ui/icons';
 import type { FeaturePanelProps } from '../panel-types';
-import { effectivePrimitive, POLYGON_SHAPES, regularPyramidHeight, PRIMITIVE_EXPLANATIONS, PRIMITIVE_FIELDS, PRIMITIVE_LABELS, primitiveFieldLabel, primitiveIssues, primitiveSides, type PrimitiveField } from './definition';
+import { effectivePrimitive, threadPitch, POLYGON_SHAPES, regularPyramidHeight, PRIMITIVE_EXPLANATIONS, PRIMITIVE_FIELDS, PRIMITIVE_LABELS, primitiveFieldLabel, primitiveIssues, primitiveSides, type PrimitiveField } from './definition';
 
 export function PrimitivePanel(props: FeaturePanelProps<PrimitiveFeature>) {
   const { draft, update, setField } = props;
@@ -15,7 +15,7 @@ export function PrimitivePanel(props: FeaturePanelProps<PrimitiveFeature>) {
   // Boîte, cylindre, boule et cône pour tous ; les autres formes à partir du niveau Intermédiaire.
   const beginner = useAppState((s) => s.level === 'debutant');
   const basic: PrimitiveShape[] = ['box', 'cylinder', 'sphere', 'cone'];
-  const shapes: PrimitiveShape[] = beginner && basic.includes(p.shape) ? basic : [...basic, 'pyramid', 'prism', 'wedge', 'torus'];
+  const shapes: PrimitiveShape[] = beginner && basic.includes(p.shape) ? basic : [...basic, 'pyramid', 'prism', 'wedge', 'torus', 'thread'];
   const hasSolid = props.part.features.some((x) => x.type !== 'sketch');
   const dimension = (field: PrimitiveField, autoFocus: boolean) => (
     <LengthField
@@ -104,6 +104,23 @@ export function PrimitivePanel(props: FeaturePanelProps<PrimitiveFeature>) {
         // Pyramide régulière : hauteur calculée, pointe en haut.
         .filter((field) => !(p.shape === 'pyramid' && p.regular && (field === 'height' || field === 'topDiameter')))
         .map((field, i) => dimension(field, i === 0))}
+      {p.shape === 'thread' ? (
+        <div class="field" role="group" aria-label="Axe du filetage">
+          <span class="field-label">Axe</span>
+          <div class="segmented">
+            {(['X', 'Y', 'Z'] as const).map((a) => (
+              <button key={a} type="button" aria-pressed={(p.axis ?? 'Z') === a} onClick={() => update((x) => withParams(x, { axis: a }))}>
+                {a}
+              </button>
+            ))}
+          </div>
+          <p class="field-help">
+            {p.operation === 'cut'
+              ? 'Taraudage : prévoir 0,3 à 0,5 mm de plus que la vis pour l’impression 3D.'
+              : `Fond de filet Ø ${formatLength(p.diameter - 2 * 0.6134 * threadPitch(p))}, bouts chanfreinés.`}
+          </p>
+        </div>
+      ) : null}
       {p.shape === 'pyramid' && p.regular ? (
         <p class="field-help">
           {regularPyramidHeight(primitiveSides(p), p.diameter) !== null

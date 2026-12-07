@@ -390,6 +390,8 @@ export class OcctKernel implements GeometryKernel {
         ? [r.width, r.depth, r.height]
         : r.shape === 'cylinder' || r.shape === 'cone' || r.shape === 'pyramid' || r.shape === 'prism'
           ? [r.diameter, r.height]
+          : r.shape === 'thread'
+            ? [r.diameter, r.height, r.pitch ?? 0]
           : r.shape === 'sphere'
             ? [r.diameter]
             : [r.diameter, r.thickness];
@@ -397,7 +399,8 @@ export class OcctKernel implements GeometryKernel {
     if (r.shape === 'torus' && r.thickness >= r.diameter) throw new KernelError('L’épaisseur de l’anneau doit être plus petite que son diamètre.');
     if ((r.shape === 'cone' || r.shape === 'pyramid') && !(top >= 0)) throw new KernelError('Le diamètre du haut ne peut pas être négatif.');
     if ((r.shape === 'pyramid' || r.shape === 'prism') && !(sides >= 3 && sides <= 24)) throw new KernelError('Le nombre de côtés doit être compris entre 3 et 24.');
-    return this.guard('forme', () =>
+    if (r.shape === 'thread' && !(r.pitch! <= r.diameter / 3)) throw new KernelError('Le pas du filetage doit être au plus le tiers du diamètre.');
+    return this.guard(r.shape === 'thread' ? 'filetage' : 'forme', () =>
       withScope((scope) => {
         // Polygone fermé (contour) passant par ces points.
         const polygon = (pts: Vec3[]) => {
@@ -440,6 +443,7 @@ export class OcctKernel implements GeometryKernel {
         else if (r.shape === 'cone') built = loft(circle(r.diameter, 0), top > 0 ? circle(top, r.height) : null, { x: 0, y: 0, z: r.height });
         else if (r.shape === 'pyramid') built = loft(regular(r.diameter, 0), top > 0 ? regular(top, r.height) : null, { x: 0, y: 0, z: r.height });
         else if (r.shape === 'prism') built = loft(regular(r.diameter, 0), regular(r.diameter, r.height), { x: 0, y: 0, z: 0 });
+        else if (r.shape === 'thread') built = this.buildThread(scope, r.diameter, r.pitch!, r.height);
         else {
           // Rampe : triangle rectangle dans le plan XZ (haut en X = 0), poussé le long de Y.
           const tri = polygon([{ x: 0, y: 0, z: 0 }, { x: r.width, y: 0, z: 0 }, { x: 0, y: 0, z: r.height }]);
@@ -451,13 +455,23 @@ export class OcctKernel implements GeometryKernel {
         }
         const trsf = scope.track(new oc.gp_Trsf());
         trsf.SetTranslation(this.vec(scope, r.position));
+        // Filetage selon X ou Y : l'axe Z tourné vers X (autour de Y) ou vers Y (autour de X), puis déplacé.
+        if (r.shape === 'thread' && (r.axis === 'X' || r.axis === 'Y')) {
+          const rot = scope.track(new oc.gp_Trsf());
+          const o = this.pnt(scope, { x: 0, y: 0, z: 0 });
+          if (r.axis === 'X') rot.SetRotation(scope.track(new oc.gp_Ax1(o, this.dir(scope, { x: 0, y: 1, z: 0 }))), Math.PI / 2);
+          else rot.SetRotation(scope.track(new oc.gp_Ax1(o, this.dir(scope, { x: 1, y: 0, z: 0 }))), -Math.PI / 2);
+          trsf.Multiply(rot);
+        }
         const moved = scope.track(new oc.BRepBuilderAPI_Transform(built, trsf, true, false));
         const shape = moved.Shape();
         const faces = this.taggedFaces(shape);
+        const ax = r.shape === 'thread' && r.axis === 'X' ? 'x' : r.shape === 'thread' && r.axis === 'Y' ? 'y' : 'z';
         for (const f of faces) {
           const info = this.surfaceInfo(scope, f.face);
           let tag: FaceTag;
-          if (info.plane && Math.abs(info.plane.normal.z) > 0.99) tag = { featureId: r.featureId, role: info.plane.normal.z < 0 ? 'start' : 'end' };
+          if (r.shape === 'thread') tag = info.plane && Math.abs(info.plane.normal[ax]) > 0.99 ? { featureId: r.featureId, role: info.plane.normal[ax] < 0 ? 'start' : 'end' } : { featureId: r.featureId, role: 'side', entityId: 'thread' };
+          else if (info.plane && Math.abs(info.plane.normal.z) > 0.99) tag = { featureId: r.featureId, role: info.plane.normal.z < 0 ? 'start' : 'end' };
           else if (info.plane && (r.shape === 'pyramid' || r.shape === 'prism')) {
             // Pan d'un polygone : numéroté d'après sa direction (le premier face à −Y).
             const n = info.plane.normal;
@@ -473,6 +487,86 @@ export class OcctKernel implements GeometryKernel {
         return new OcctShape(shape, faces);
       }),
     );
+  }
+
+  /**
+   * Tige filetée le long de Z, de z = 0 à `length` : filet ISO à 60° (hauteur 0,613 × pas, sommet
+   * plat de pas/8), balayé le long d'une hélice autour d'un noyau au diamètre du fond de filet, les
+   * deux bouts chanfreinés à 45° (le filet s'y amorce progressivement).
+   */
+  private buildThread(scope: Scope, diameter: number, pitch: number, length: number): TopoDS_Shape {
+    const oc = this.oc;
+    const r1 = diameter / 2;
+    const h = 0.6134 * pitch;
+    const r0 = r1 - h;
+    const inset = 0.1 * pitch;
+    const crest = pitch / 8;
+    const base = crest + 2 * (h + inset) * Math.tan(Math.PI / 6);
+    // Profil du filet dans le plan XZ, au départ de l'hélice (un tour avant z = 0).
+    const z0 = -pitch;
+    const pts = [
+      { x: r0 - inset, y: 0, z: z0 - base / 2 },
+      { x: r1, y: 0, z: z0 - crest / 2 },
+      { x: r1, y: 0, z: z0 + crest / 2 },
+      { x: r0 - inset, y: 0, z: z0 + base / 2 },
+    ];
+    const mw = scope.track(new oc.BRepBuilderAPI_MakeWire());
+    pts.forEach((a, k) => mw.Add(scope.track(scope.track(new oc.BRepBuilderAPI_MakeEdge(this.pnt(scope, a), this.pnt(scope, pts[(k + 1) % pts.length]!))).Edge())));
+    const profile = scope.track(mw.Wire());
+    // Hélice : droite (angle, hauteur) déroulée sur un cylindre de rayon r0 − inset/2.
+    const turns = length / pitch + 2;
+    const ax3 = scope.track(new oc.gp_Ax3(scope.track(new oc.gp_Ax2(this.pnt(scope, { x: 0, y: 0, z: 0 }), this.dir(scope, { x: 0, y: 0, z: 1 }), this.dir(scope, { x: 1, y: 0, z: 0 })))));
+    const surface = scope.track(new oc.Geom_CylindricalSurface(ax3, r0 - inset / 2));
+    const line = scope.track(new oc.Geom2d_Line(scope.track(new oc.gp_Pnt2d(0, z0)), scope.track(new oc.gp_Dir2d(2 * Math.PI, pitch))));
+    // Un arc d'hélice par 4 tours environ : une seule arête sur des dizaines de tours est mal
+    // approchée, des arcs plus courts multiplient les faces et ralentissent l'union avec le noyau.
+    const count = Math.ceil(turns / 4);
+    const step = (turns * Math.hypot(2 * Math.PI, pitch)) / count;
+    const sw = scope.track(new oc.BRepBuilderAPI_MakeWire());
+    for (let k = 0; k < count; k++) {
+      const edge = scope.track(scope.track(new oc.BRepBuilderAPI_MakeEdge(line, surface, k * step, (k + 1) * step)).Edge());
+      oc.BRepLib.BuildCurves3d(edge);
+      sw.Add(edge);
+    }
+    const pipe = scope.track(new oc.BRepOffsetAPI_MakePipeShell(scope.track(sw.Wire())));
+    pipe.SetMode(this.dir(scope, { x: 0, y: 0, z: 1 }));
+    pipe.Add(profile, false, false);
+    pipe.Build(scope.track(new oc.Message_ProgressRange()));
+    if (!pipe.IsDone() || !pipe.MakeSolid()) throw new KernelError('Le filet n’a pas pu être construit avec ce pas et ce diamètre.');
+    const tooth = scope.track(pipe.Shape());
+    // Enveloppe : cylindre aux bouts chanfreinés à 45° du fond de filet au diamètre extérieur.
+    const circle = (r: number, z: number) => {
+      const ax2 = scope.track(new oc.gp_Ax2(this.pnt(scope, { x: 0, y: 0, z }), this.dir(scope, { x: 0, y: 0, z: 1 }), this.dir(scope, { x: 1, y: 0, z: 0 })));
+      const w = scope.track(new oc.BRepBuilderAPI_MakeWire());
+      w.Add(scope.track(scope.track(new oc.BRepBuilderAPI_MakeEdge(scope.track(new oc.gp_Circ(ax2, r)))).Edge()));
+      return scope.track(w.Wire());
+    };
+    const c = Math.min(h + 0.5, length / 4);
+    const ts = scope.track(new oc.BRepOffsetAPI_ThruSections(true, true, 1e-6));
+    for (const [r, z] of [[r1 + 0.5 - c, 0], [r1 + 0.5, c], [r1 + 0.5, length - c], [r1 + 0.5 - c, length]] as const) ts.AddWire(circle(r, z));
+    ts.Build(scope.track(new oc.Message_ProgressRange()));
+    if (!ts.IsDone()) throw new KernelError('Le filetage n’a pas pu être construit.');
+    const envelope = scope.track(ts.Shape());
+    const run = (kind: 'fuse' | 'common', a: TopoDS_Shape, b: TopoDS_Shape) => {
+      const op = scope.track(kind === 'fuse' ? new oc.BRepAlgoAPI_Fuse() : new oc.BRepAlgoAPI_Common());
+      const args = scope.track(new oc.NCollection_List_TopoDS_Shape());
+      args.Append(a);
+      const tools = scope.track(new oc.NCollection_List_TopoDS_Shape());
+      tools.Append(b);
+      op.SetArguments(args);
+      op.SetTools(tools);
+      op.Build(scope.track(new oc.Message_ProgressRange()));
+      try {
+        if (op.HasErrors() || !op.IsDone()) throw new KernelError('Le filetage n’a pas pu être construit.');
+        if (kind === 'fuse') op.SimplifyResult(true, true, 1e-9);
+        return scope.track(op.Shape());
+      } finally {
+        op.Clear();
+      }
+    };
+    const core = scope.track(scope.track(new oc.BRepPrimAPI_MakeCylinder(r0, length)).Shape());
+    // Filet rogné par l'enveloppe d'abord, puis le noyau (dans l'autre ordre, l'union échoue).
+    return run('fuse', core, run('common', tooth, envelope));
   }
 
   makeSweep(request: SweepRequest): KernelShape {

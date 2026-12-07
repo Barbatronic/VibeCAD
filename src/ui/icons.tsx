@@ -252,6 +252,12 @@ const PATHS: Record<string, JSX.Element> = {
       <path d="M3.5 18.5h13l4-3h-13zM3.5 18.5V8l4-3v10.5M3.5 8l13 10.5M7.5 5l13 10.5" />
     </>
   ),
+  'prim-thread': (
+    <>
+      <path d="M8 3.5h8M8 3.5v17M16 3.5v17M8 20.5h8" />
+      <path d="M8 6.5l8-1.5M8 10l8-1.5M8 13.5l8-1.5M8 17l8-1.5" />
+    </>
+  ),
   'prim-torus': (
     <>
       <ellipse cx="12" cy="12" rx="9" ry="5" />

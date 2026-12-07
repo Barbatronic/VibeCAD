@@ -1209,7 +1209,7 @@ export interface SplitParams {
   gap: number;
 }
 
-export type PrimitiveShape = 'box' | 'cylinder' | 'sphere' | 'torus' | 'cone' | 'pyramid' | 'prism' | 'wedge';
+export type PrimitiveShape = 'box' | 'cylinder' | 'sphere' | 'torus' | 'cone' | 'pyramid' | 'prism' | 'wedge' | 'thread';
 
 /**
  * Ce que fait un volume dessiné avec la pièce : l'ajouter, le creuser, ou ne garder que la
@@ -1225,7 +1225,9 @@ export type VolumeOperation = 'add' | 'cut' | 'common';
  * `topDiameter` en haut (0 : pointe), `height` ; pyramide : base polygonale régulière à `sides`
  * côtés inscrite dans `diameter`, sommet de `topDiameter` (0 : pointe) ; prisme : polygone régulier
  * à `sides` côtés inscrit dans `diameter`, sur `height` ; rampe : coin en `position`, `width` (X,
- * sens de la pente) × `depth` (Y) × `height` (Z, côté haut en X = 0). Les dimensions inutiles sont
+ * sens de la pente) × `depth` (Y) × `height` (Z, côté haut en X = 0) ; filetage : tige filetée de
+ * `diameter` (extérieur) × `height`, au pas `pitch`, centre de la base en `position`, le long de
+ * `axis` (creusé : taraudage). Les dimensions inutiles sont
  * conservées pour pouvoir changer de forme sans tout ressaisir.
  */
 export interface PrimitiveParams {
@@ -1246,6 +1248,10 @@ export interface PrimitiveParams {
    * est une pointe. Possible jusqu'à 5 côtés.
    */
   regular?: boolean;
+  /** Filetage : pas en mm (absent : pas ISO gros du diamètre). */
+  pitch?: number;
+  /** Filetage : direction de l'axe (absent : Z). */
+  axis?: 'X' | 'Y' | 'Z';
   operation: VolumeOperation;
 }
 

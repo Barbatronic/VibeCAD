@@ -1730,7 +1730,8 @@
                     "cone",
                     "pyramid",
                     "prism",
-                    "wedge"
+                    "wedge",
+                    "thread"
                   ]
                 },
                 "position": {
@@ -1793,6 +1794,15 @@
                 "regular": {
                   "type": "boolean",
                   "description": "Pyramide régulière : toutes les arêtes égales, hauteur calculée, pointe en haut (3 à 5 côtés)."
+                },
+                "pitch": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Filetage : pas en mm, au plus le tiers du diamètre (absent : pas ISO gros du diamètre)."
+                },
+                "axis": {
+                  "enum": ["X", "Y", "Z"],
+                  "description": "Filetage : direction de l'axe, à partir du centre de la base (absent : Z)."
                 }
               }
             }

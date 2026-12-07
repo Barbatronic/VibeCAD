@@ -72,7 +72,7 @@ export interface LoftRequest {
  */
 export interface PrimitiveRequest {
   featureId: Id;
-  shape: 'box' | 'cylinder' | 'sphere' | 'torus' | 'cone' | 'pyramid' | 'prism' | 'wedge';
+  shape: 'box' | 'cylinder' | 'sphere' | 'torus' | 'cone' | 'pyramid' | 'prism' | 'wedge' | 'thread';
   position: Vec3;
   width: number;
   depth: number;
@@ -81,6 +81,9 @@ export interface PrimitiveRequest {
   thickness: number;
   topDiameter?: number;
   sides?: number;
+  /** Filetage : pas (mm) et direction de l'axe (Z par défaut). */
+  pitch?: number;
+  axis?: 'X' | 'Y' | 'Z';
 }
 
 export interface BoundingBox {
