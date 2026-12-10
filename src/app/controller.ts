@@ -83,8 +83,9 @@ import { meshesToBinaryStl, STL_UNIT_NOTE } from '../io/stl';
 import { canonicalFrame, originPlaneFrame, type Frame3D } from '../math/frame';
 import { distance3 } from '../math/vec';
 import { AutosaveScheduler } from '../persistence/autosave';
-import { isQuotaError, requestPersistentStorage, type ProjectStore } from '../persistence/db';
+import { isQuotaError, requestPersistentStorage, type ProjectRecord, type ProjectStore } from '../persistence/db';
 import { ensureWritable, pickFile, pickFolder, pickFileWithHandle, readFileBytes, readGrayImage, renderSvgGray, safeFileName, saveFile, type SaveTarget } from '../persistence/files';
+import { diskState, fileLinkKey, fileReadable, fileStamp, modifiedOutside, type FileLink } from '../persistence/file-link';
 import { importSvgShape } from '../io/svg-import';
 import type { StampShape } from '../sketch/stamp';
 import { chooseStamp, createSession, selectedStamp, setStampOptions, setPixelSize, setProjectable, setTool, type ProjectableCurve, type ProjectableFace, type SketchSession } from '../sketch/session';
@@ -822,7 +823,7 @@ export class AppController {
       }
       if (lastId) {
         const project = await store.getProject(lastId);
-        if (project) this.loadFromText(project.text, { savedAt: project.savedAt, dirty: false });
+        if (project) await this.loadStored(project);
       }
     } catch {
       this.patchProject({ storageAvailable: false });
@@ -835,7 +836,7 @@ export class AppController {
     const rec = await this.deps.projects.getAutosave(d.autosave.projectId);
     this.set({ dialog: null });
     if (rec) {
-      this.loadFromText(rec.text, { savedAt: d.savedAt, dirty: true });
+      this.loadFromText(rec.text, { savedAt: d.savedAt, dirty: true, file: await this.linkedTarget(rec.projectId) });
       this.toast('success', 'Travail récupéré. Pensez à l’enregistrer.');
     }
   }
@@ -846,7 +847,7 @@ export class AppController {
     const project = await this.deps.projects.getProject(d.autosave.projectId);
     await this.deps.projects.deleteAutosave(d.autosave.projectId);
     this.set({ dialog: null });
-    if (project) this.loadFromText(project.text, { savedAt: project.savedAt, dirty: false });
+    if (project) await this.loadStored(project);
   }
 
   async discardRecovery(): Promise<void> {
@@ -2623,7 +2624,7 @@ export class AppController {
     if (!force && id !== this.state.doc.id && this.guardUnsaved('open-project', id)) return;
     const rec = await this.deps.projects?.getProject(id);
     if (!rec) return this.toast('error', 'Ce projet est introuvable dans le navigateur.');
-    if (this.loadFromText(rec.text, { savedAt: rec.savedAt, dirty: false })) this.toast('success', `Projet « ${rec.name} » ouvert.`);
+    if (await this.loadStored(rec, true)) this.toast('success', `Projet « ${rec.name} » ouvert.`);
   }
 
   async openAutosaveDraft(projectId: Id, force = false): Promise<void> {
@@ -2631,7 +2632,7 @@ export class AppController {
     const rec = await this.deps.projects?.getAutosave(projectId);
     if (!rec) return;
     const saved = await this.deps.projects?.getProject(projectId);
-    if (this.loadFromText(rec.text, { savedAt: saved?.savedAt ?? null, dirty: true })) this.toast('success', 'Brouillon récupéré. Pensez à l’enregistrer.');
+    if (this.loadFromText(rec.text, { savedAt: saved?.savedAt ?? null, dirty: true, file: await this.linkedTarget(projectId) })) this.toast('success', 'Brouillon récupéré. Pensez à l’enregistrer.');
   }
 
   /**
@@ -2665,8 +2666,79 @@ export class AppController {
     return true;
   }
 
+  /** Fichier lié au projet du navigateur (Chrome, Edge), s'il y en a un. */
+  private async fileLink(projectId: Id): Promise<FileLink | null> {
+    const link = await this.deps.projects?.getSetting<FileLink | null>(fileLinkKey(projectId)).catch(() => null);
+    return link?.handle ? link : null;
+  }
+
+  private async linkedTarget(projectId: Id): Promise<SaveTarget | undefined> {
+    const link = await this.fileLink(projectId);
+    return link ? { name: link.name, handle: link.handle, stamp: link.stamp } : undefined;
+  }
+
+  /**
+   * Ouvre un projet du navigateur. S'il est lié à un fichier, c'est le fichier qui fait foi : sa
+   * version est relue s'il a changé ailleurs (synchronisation cloud, git pull), et Ctrl+S y écrit.
+   */
+  private async loadStored(rec: ProjectRecord, interactive = false): Promise<boolean> {
+    const link = await this.fileLink(rec.id);
+    const stored = (file?: SaveTarget) => this.loadFromText(rec.text, { savedAt: rec.savedAt, dirty: false, file });
+    if (!link) return stored();
+    const target: SaveTarget = { name: link.name, handle: link.handle, stamp: link.stamp };
+    // Après un rechargement, le navigateur peut redemander l'accès : il faut alors un geste (clic).
+    if (!(await fileReadable(link.handle, interactive))) {
+      if (!stored(target)) return false;
+      this.toast('info', `Accès à « ${link.name} » à confirmer.`, { actionLabel: 'Relire', action: () => void this.rereadLinkedFile() });
+      return true;
+    }
+    const disk = await diskState(link, rec.savedAt);
+    if (disk.kind === 'changed') return this.loadDiskVersion(disk.file, target);
+    if (disk.kind === 'missing') {
+      if (!stored()) return false;
+      this.toast('info', `« ${link.name} » introuvable : copie du navigateur ouverte.`);
+      return true;
+    }
+    if (!stored(target)) return false;
+    if (disk.kind === 'conflict') this.warnConflict(disk.file, target);
+    return true;
+  }
+
+  /** Relit le fichier lié après confirmation de l'accès (bouton « Relire »). */
+  async rereadLinkedFile(): Promise<void> {
+    const file = this.state.project.file;
+    const id = this.state.doc.id;
+    if (!file?.handle || !(await fileReadable(file.handle, true))) return;
+    const [rec, link] = await Promise.all([this.deps.projects?.getProject(id), this.fileLink(id)]);
+    if (!rec || !link) return;
+    const disk = await diskState(link, rec.savedAt);
+    if (disk.kind === 'same') return this.toast('success', `« ${file.name} » est à jour.`);
+    if (disk.kind === 'missing') return this.toast('info', `« ${file.name} » introuvable.`);
+    // Modifié depuis l'ouverture : la version du fichier ne remplace pas ce travail sans accord.
+    if (disk.kind === 'conflict' || this.state.revision !== this.state.project.savedRevision) return this.warnConflict(disk.file, file);
+    await this.loadDiskVersion(disk.file, file);
+  }
+
+  private warnConflict(disk: File, target: SaveTarget): void {
+    this.toast('info', `« ${target.name} » a aussi été modifié en dehors de VibeCAD.`, {
+      detail: 'La copie du navigateur est ouverte. Ctrl+S demandera avant de remplacer le fichier.',
+      actionLabel: 'Ouvrir le fichier',
+      action: () => void this.loadDiskVersion(disk, target),
+    });
+  }
+
+  /** Ouvre la version du fichier sur le disque et la reporte dans le navigateur. */
+  private async loadDiskVersion(disk: File, target: SaveTarget): Promise<boolean> {
+    const text = await disk.text();
+    if (!this.loadFromText(text, { savedAt: new Date(disk.lastModified).toISOString(), dirty: false, file: { ...target, stamp: disk.lastModified } })) return false;
+    await this.save({ silent: true, browserOnly: true });
+    this.toast('info', `« ${target.name} » relu depuis le disque.`);
+    return true;
+  }
+
   async deleteProject(id: Id): Promise<void> {
     await this.deps.projects?.deleteProject(id);
+    await this.deps.projects?.setSetting(fileLinkKey(id), null).catch(() => undefined);
     await this.showOpenDialog();
   }
 
@@ -2685,7 +2757,7 @@ export class AppController {
     }
     const text = await file.text();
     // Un .json n'est pas réécrit : Ctrl+S demandera où enregistrer le projet.
-    const target: SaveTarget = handle && file.name.toLowerCase().endsWith(NATIVE_EXTENSION) ? { name: file.name, handle } : { name: file.name };
+    const target: SaveTarget = handle && file.name.toLowerCase().endsWith(NATIVE_EXTENSION) ? { name: file.name, handle, stamp: file.lastModified } : { name: file.name };
     if (this.loadFromText(text, { savedAt: new Date(file.lastModified || Date.now()).toISOString(), dirty: false, file: target })) {
       // Le projet ouvert rejoint la liste « Mes projets » du navigateur.
       await this.save({ silent: true, browserOnly: true });
@@ -2697,8 +2769,8 @@ export class AppController {
    * Enregistre dans le navigateur et, si le projet vient d'un fichier dont le navigateur donne
    * l'accès (Chrome, Edge), dans ce fichier. `browserOnly` : le fichier est déjà à jour.
    */
-  async save(options: { silent?: boolean; browserOnly?: boolean } = {}): Promise<boolean> {
-    const { silent = false, browserOnly = false } = options;
+  async save(options: { silent?: boolean; browserOnly?: boolean; overwrite?: boolean } = {}): Promise<boolean> {
+    const { silent = false, browserOnly = false, overwrite = false } = options;
     const s = this.state;
     const savedAt = new Date().toISOString();
     const text = this.projectText({ ...s.doc, modifiedAt: savedAt }, savedAt);
@@ -2712,6 +2784,8 @@ export class AppController {
     let fileError: string | null = null;
     const writable = handle ? await ensureWritable(handle).catch((err: Error) => ((fileError = err.message), false)) : false;
     if (handle && !writable) fileError ??= 'Autorisation d’écriture refusée.';
+    // Fichier modifié ailleurs depuis la dernière lecture (synchronisation, git pull) : pas remplacé sans accord.
+    const changedOutside = !!(handle && writable && file && !overwrite && (await modifiedOutside(file)));
     try {
       await this.deps.projects.putProject({ id: s.doc.id, name: s.doc.name, savedAt, text, size: text.length });
       await this.deps.projects.setSetting('lastProjectId', s.doc.id);
@@ -2725,16 +2799,35 @@ export class AppController {
       );
       return false;
     }
-    if (handle && writable && file) {
+    let synced = browserOnly && !!file?.handle;
+    if (handle && writable && file && !changedOutside) {
       try {
         await saveFile(new Blob([text], { type: NATIVE_MIME }), file.name, { description: 'Projet VibeCAD', mime: NATIVE_MIME, extension: NATIVE_EXTENSION, reuse: file });
+        synced = true;
       } catch (err) {
         fileError = (err as Error).message;
       }
     }
     this.autosave?.cancel();
     await this.deps.projects.deleteAutosave(s.doc.id).catch(() => undefined);
-    this.patchProject({ savedAt, savedRevision: s.revision, autosave: { kind: 'idle' } });
+    // Fichier à jour : son accès est gardé avec le projet, pour le relire et y réenregistrer après un rechargement.
+    const syncedFile = synced && file?.handle ? { ...file, stamp: await fileStamp(file.handle) } : null;
+    if (syncedFile) {
+      const link: FileLink = { name: syncedFile.name, handle: syncedFile.handle!, stamp: syncedFile.stamp, savedAt };
+      await this.deps.projects.setSetting(fileLinkKey(s.doc.id), link).catch(() => undefined);
+    } else if (file && !file.handle) {
+      // Enregistré ailleurs (téléchargement) : l'ancien fichier n'est plus celui du projet.
+      await this.deps.projects.setSetting(fileLinkKey(s.doc.id), null).catch(() => undefined);
+    }
+    this.patchProject({ savedAt, savedRevision: s.revision, autosave: { kind: 'idle' }, ...(syncedFile ? { file: syncedFile } : {}) });
+    if (changedOutside && file) {
+      this.toast('error', `« ${file.name} » a été modifié en dehors de VibeCAD : il n’a pas été remplacé.`, {
+        detail: 'Projet enregistré dans le navigateur. Rouvrez le fichier pour voir sa version, ou remplacez-le par celle-ci.',
+        actionLabel: 'Remplacer',
+        action: () => void this.save({ overwrite: true }),
+      });
+      return true;
+    }
     if (fileError && file) {
       this.toast('error', `Projet enregistré dans le navigateur, mais « ${file.name} » n’a pas pu être modifié.`, { detail: fileError });
       return true;
@@ -6318,3 +6411,4 @@ function takeOpenParam(): string | null {
   globalThis.history?.replaceState(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash}`);
   return value;
 }
+
