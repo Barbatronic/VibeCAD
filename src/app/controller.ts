@@ -80,7 +80,7 @@ import { canonicalHistory, historyToFile, objectsComplete, packObjects, unpackOb
 import { addBranch, advanceBranch, commitDiff, commitOf, createVersion, deleteBranch, diffTrees, documentAt, documentOfTree, headOf, mergeBase, mergeState, mergeTrees, sameTree, switchBranch, treeAt, treeOf, type MergeSide } from '../io/versions';
 import { bytesToBase64, createStepResource, verifyResources } from '../io/resources';
 import { meshesToBinaryStl, STL_UNIT_NOTE } from '../io/stl';
-import { canonicalFrame, originPlaneFrame, type Frame3D } from '../math/frame';
+import { canonicalFrame, originPlaneFrame, signedDistanceToFrame, type Frame3D } from '../math/frame';
 import { distance3 } from '../math/vec';
 import { AutosaveScheduler } from '../persistence/autosave';
 import { isQuotaError, requestPersistentStorage, type ProjectRecord, type ProjectStore } from '../persistence/db';
@@ -88,7 +88,7 @@ import { ensureWritable, pickFile, pickFolder, pickFileWithHandle, readFileBytes
 import { diskState, fileLinkKey, fileReadable, fileStamp, modifiedOutside, type FileLink } from '../persistence/file-link';
 import { importSvgShape } from '../io/svg-import';
 import type { StampShape } from '../sketch/stamp';
-import { chooseStamp, createSession, selectedStamp, setStampOptions, setPixelSize, setProjectable, setTool, type ProjectableCurve, type ProjectableFace, type SketchSession } from '../sketch/session';
+import { addProjected, chooseStamp, createSession, selectedStamp, setStampOptions, setPixelSize, setProjectable, setTool, type ProjectableCurve, type ProjectableFace, type SketchSession } from '../sketch/session';
 import type { AdviceAction } from './advice';
 import type { SectionPlane } from '../geometry/protocol';
 import type { MeshData } from '../geometry/kernel';
@@ -113,7 +113,7 @@ import { drawingsToPdf, drawingToDxf, drawingToSvg, type DrawingPage } from '../
 import { activeCount, insertionPoint, isRolledBack, normalizeRollback, rolledBackDocument, withRollbackAt } from './rollback';
 import type { Projection, StandardView } from '../viewport/camera-rig';
 import type { AssemblyDragEvent, ModelPick, Viewport } from '../viewport/viewport';
-import { activePart, exportAvailability, lockedReason, measureAvailability, partLocked, sketchAvailability, suggestedSketch, toolAvailability } from './availability';
+import { activePart, exportAvailability, lockedReason, measureAvailability, partLocked, planarFaceSelected, sketchAvailability, suggestedSketch, toolAvailability } from './availability';
 import { blendIndexFromFacePick, edgeRefFromPick, faceEdgeRefs, toggleEdge, toggleFaceEdges } from './edges';
 import type { Store } from './store';
 import { fastenerColor, fastenerForHole, fastenerMesh, holeFromPick, holeOf, placeFasteners, sizeFitsHole, type FastenerPlacement } from './fasteners';
@@ -1953,6 +1953,21 @@ export class AppController {
     if (!avail.ok) return this.explain(avail.reason);
     const def = FEATURE_DEFINITIONS[type] as unknown as FeatureDefinition;
     const tool = def.tool!;
+    const fromFace = this.faceSketch(type);
+    if (fromFace) {
+      const { part, frame, sketch } = fromFace;
+      const bbox = this.state.display[part.id]?.result.analysis?.bbox ?? null;
+      let feature = tool.create(this.state.doc, part, { kind: 'sketch', sketchId: sketch.id }, { sketchFrame: frame, partBounds: bbox });
+      // Face poussée : une poche traversante retirerait toute la matière sous la face ; elle
+      // descend de la moitié de l'épaisseur de la pièce sous la face.
+      if (feature.type === 'pocket' && bbox) {
+        let depth = 0;
+        for (const x of [bbox.min.x, bbox.max.x]) for (const y of [bbox.min.y, bbox.max.y]) for (const z of [bbox.min.z, bbox.max.z]) depth = Math.max(depth, -signedDistanceToFrame(frame, { x, y, z }));
+        feature = { ...feature, params: { ...feature.params, extent: { kind: 'distance', distance: Math.max(1, Math.round(depth / 2)) }, direction: 'default' } };
+      }
+      this.openDraft({ partId: part.id, isNew: true, feature, fields: tool.initialFields(feature), errors: {}, extra: [sketch] });
+      return;
+    }
     const sel = this.state.selection;
     const part = (sel && findPart(this.state.doc, sel.partId)) || activePart(this.state)!;
     const result = this.state.display[part.id]?.result;
@@ -1986,6 +2001,32 @@ export class AppController {
       if (target) feature = { ...feature, params: { ...feature.params, target } };
     }
     this.openDraft({ partId: part.id, isNew: true, feature, fields: tool.initialFields(feature), errors: {} });
+  }
+
+  /**
+   * Extrusion ou poche lancée avec une face plane sélectionnée : esquisse posée sur la face, qui
+   * reprend toutes ses arêtes comme contour (elles suivent la pièce). Elle n'entre dans le projet
+   * qu'avec l'opération (voir `FeatureDraft.extra`).
+   */
+  private faceSketch(type: FeatureType): { part: Part; frame: Frame3D; sketch: SketchFeature } | null {
+    if (type !== 'extrude' && type !== 'pocket') return null;
+    const sel = this.state.selection;
+    if (sel?.kind !== 'face' || !planarFaceSelected(this.state)) return null;
+    const part = findPart(this.state.doc, sel.partId);
+    const mesh = this.state.display[sel.partId]?.mesh;
+    const face = mesh?.faces[sel.index];
+    if (!part || !mesh || !face?.plane || partLocked(part)) return null;
+    const ref = pickFaceReference(face.tags, part);
+    if (!ref) return null;
+    const frame = canonicalFrame(face.plane.origin, face.plane.normal);
+    const base = makeSketchFeature(this.state.doc, part, { kind: 'face', ref });
+    const geometry = projectableGeometry(mesh, frame, part, base.id);
+    const outline = geometry.faces.find((f) => f.index === sel.index);
+    if (!outline || outline.skipped > 0) return null;
+    const params = outline.curves.map((i) => geometry.curves[i]!).reduce(addProjected, base.params);
+    // Arêtes reprises comptées dans le contour (elles sont de construction par défaut).
+    const entities = params.entities.map((e): SketchEntity => (e.type !== 'point' && e.type !== 'text' && e.type !== 'stamp' && e.reference ? ({ ...e, construction: false } as SketchEntity) : e));
+    return { part, frame, sketch: { ...base, params: { ...params, entities } } };
   }
 
   /** Maillage affiché d'une pièce (l'aperçu pendant l'édition d'une opération). */
@@ -2287,7 +2328,15 @@ export class AppController {
     // Image en cours d'ajout : son fichier rejoint le projet avec l'étape.
     const pending = this.state.pendingImage;
     const base = pending && draft.feature.type === 'image' && draft.feature.params.resourceId === pending.id ? addResource(this.state.doc, pending) : this.state.doc;
-    return draft.isNew ? this.insertAtMarker(base, draft.partId, draft.feature) : replaceFeature(base, draft.feature);
+    if (!draft.isNew) return replaceFeature(base, draft.feature);
+    // Étapes créées avec l'opération : seulement celles dont elle se sert encore.
+    const uses = new Set(featureDependencies(draft.feature));
+    const extra = (draft.extra ?? []).filter((f) => uses.has(f.id));
+    if (extra.length === 0) return this.insertAtMarker(base, draft.partId, draft.feature);
+    let doc = this.insertAtMarker(base, draft.partId, extra[0]!);
+    const chain = [...extra, draft.feature];
+    for (let i = 1; i < chain.length; i++) doc = insertFeatureAfter(doc, draft.partId, chain[i - 1]!.id, chain[i]!);
+    return doc;
   }
 
   /**

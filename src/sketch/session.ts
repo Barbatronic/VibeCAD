@@ -180,6 +180,8 @@ export interface ProjectableFace {
   curves: number[];
   outer: number[];
   skipped: number;
+  /** Rang de la face dans le maillage de la pièce. */
+  index?: number;
 }
 
 export interface SessionMessage {
@@ -2291,7 +2293,7 @@ function alreadyProjected(sketch: SketchParams, curve: ProjectableCurve): Sketch
 }
 
 /** Ajoute à l'esquisse la courbe reprise de la pièce (avec sa référence). */
-function addProjected(sketch: SketchParams, curve: ProjectableCurve): SketchParams {
+export function addProjected(sketch: SketchParams, curve: ProjectableCurve): SketchParams {
   let next: SketchParams;
   let id: string;
   if (curve.kind === 'line') {

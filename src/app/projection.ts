@@ -141,7 +141,7 @@ export function projectableGeometry(mesh: MeshData | null | undefined, frame: Fr
       depth = Math.min(depth, depthOf(p));
     }
     const list = Array.from(ids);
-    faces.push({ triangles, depth, curves: list, outer: outerLoop(list.map((i) => curves[i]!), list), skipped });
+    faces.push({ triangles, depth, curves: list, outer: outerLoop(list.map((i) => curves[i]!), list), skipped, index: fi });
   });
   return { curves, faces };
 }
