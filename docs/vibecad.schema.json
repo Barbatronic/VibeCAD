@@ -3556,6 +3556,10 @@
                     "enum": ["left", "center", "right"],
                     "description": "Place du point d’ancrage sur la ligne de base : début (défaut), milieu ou fin du texte."
                   },
+                  "verticalAlign": {
+                    "enum": ["baseline", "middle"],
+                    "description": "Hauteur du point d’ancrage : sur la ligne de base (défaut) ou au milieu des majuscules."
+                  },
                   "maxWidth": {
                     "type": "number",
                     "minimum": 0,

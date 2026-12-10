@@ -800,6 +800,11 @@ export interface SketchText extends CurveFlags {
    * (`right`) du texte. Centré, un texte qui change de longueur reste centré sur son ancrage.
    */
   align?: TextAlign;
+  /**
+   * Hauteur de `anchor` : sur la ligne de base (`baseline`, défaut) ou au milieu des majuscules
+   * (`middle`), qui garde le texte centré en hauteur quand il est réduit.
+   */
+  verticalAlign?: TextVerticalAlign;
   /** Longueur maximale (mm) : un texte plus long est réduit (hauteur diminuée) pour y tenir. */
   maxWidth?: number;
   /**
@@ -810,6 +815,7 @@ export interface SketchText extends CurveFlags {
 }
 
 export type TextAlign = 'left' | 'center' | 'right';
+export type TextVerticalAlign = 'baseline' | 'middle';
 
 /**
  * Tampon : forme vectorielle posée en un seul élément. `anchor` est le centre de la forme, `size`

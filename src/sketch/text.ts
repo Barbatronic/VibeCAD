@@ -118,12 +118,18 @@ export function textSize(e: Pick<SketchText, 'text' | 'height' | 'maxWidth'>): {
   return { height: e.height, width };
 }
 
-/** Début de la ligne de base : l'ancrage, reculé de la moitié ou de toute la longueur selon l'alignement. */
-function baselineStart(anchor: Vec2, e: SketchText, width: number): Vec2 {
+/**
+ * Début de la ligne de base : l'ancrage, reculé de la moitié ou de toute la longueur selon
+ * l'alignement, et descendu de la moitié de la hauteur s'il est au milieu des majuscules.
+ */
+function baselineStart(anchor: Vec2, e: SketchText, width: number, height: number): Vec2 {
   const shift = e.align === 'center' ? width / 2 : e.align === 'right' ? width : 0;
-  if (!shift) return anchor;
+  const drop = e.verticalAlign === 'middle' ? height / 2 : 0;
+  if (!shift && !drop) return anchor;
   const a = ((e.angle ?? 0) * Math.PI) / 180;
-  return { x: anchor.x - shift * Math.cos(a), y: anchor.y - shift * Math.sin(a) };
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return { x: anchor.x - shift * c + drop * s, y: anchor.y - shift * s - drop * c };
 }
 
 /** Contours d'un texte de l'esquisse ; vide si son ancrage manque. */
@@ -131,7 +137,7 @@ export function textContours(sketch: SketchParams, e: SketchText): TextContour[]
   const anchor = pointPosition(sketch, e.anchor);
   if (!anchor || !(e.height > 0)) return [];
   const { height, width } = textSize(e);
-  return layoutText(e.text, baselineStart(anchor, e, width), height, e.angle ?? 0, e.id);
+  return layoutText(e.text, baselineStart(anchor, e, width, height), height, e.angle ?? 0, e.id);
 }
 
 /** Quatre coins du cadre du texte (ligne de base → hauteur des majuscules), dans l'ordre trigonométrique. */
@@ -140,7 +146,7 @@ export function textFrame(sketch: SketchParams, e: SketchText): Vec2[] | undefin
   if (!anchor) return undefined;
   const { height, width } = textSize(e);
   const w = Math.max(width, height * 0.5);
-  const start = baselineStart(anchor, e, w);
+  const start = baselineStart(anchor, e, w, height);
   const a = ((e.angle ?? 0) * Math.PI) / 180;
   const u = { x: Math.cos(a), y: Math.sin(a) };
   const v = { x: -u.y, y: u.x };

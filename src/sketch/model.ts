@@ -219,8 +219,8 @@ export function addText(sketch: SketchParams, anchor: Vec2, text: string, height
   return { sketch: { ...r.sketch, entities: [...r.sketch.entities, entity] }, textId, anchor: r.id };
 }
 
-/** Ce qui se change sur un texte ; `align: 'left'`, `maxWidth: 0` et `parameter: ''` retirent le réglage. */
-export type TextPatch = Partial<Pick<SketchText, 'text' | 'height' | 'angle' | 'align' | 'maxWidth' | 'parameter'>>;
+/** Ce qui se change sur un texte ; `align: 'left'`, `verticalAlign: 'baseline'`, `maxWidth: 0` et `parameter: ''` retirent le réglage. */
+export type TextPatch = Partial<Pick<SketchText, 'text' | 'height' | 'angle' | 'align' | 'verticalAlign' | 'maxWidth' | 'parameter'>>;
 
 /** Modifie le contenu, la hauteur, l'inclinaison, l'alignement, la longueur maximale ou le paramètre d'un texte. */
 export function updateText(sketch: SketchParams, id: string, patch: TextPatch): SketchParams {
@@ -231,6 +231,7 @@ export function updateText(sketch: SketchParams, id: string, patch: TextPatch): 
       const next: SketchText = { ...e, ...patch };
       if (!next.angle) delete next.angle;
       if (!next.align || next.align === 'left') delete next.align;
+      if (!next.verticalAlign || next.verticalAlign === 'baseline') delete next.verticalAlign;
       if (!(next.maxWidth && next.maxWidth > 0)) delete next.maxWidth;
       if (!next.parameter) delete next.parameter;
       return next;

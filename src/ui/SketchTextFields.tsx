@@ -5,7 +5,7 @@
  * valide, la saisie invalide est conservée avec son message).
  */
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import type { SketchText, TextAlign } from '../domain/model';
+import type { SketchText, TextAlign, TextVerticalAlign } from '../domain/model';
 import { formatLength, parseLength, readNumber } from '../domain/units';
 import { resolveParameters } from '../features/parameters';
 import type { TextPatch } from '../sketch/model';
@@ -33,14 +33,19 @@ export function SketchTextFields({ session }: { session: SketchSession }) {
   if (session.tool !== 'text' && !target) return null;
   const key = target?.id ?? 'tool';
   const value: TextValue = target
-    ? { text: target.text, height: target.height, angle: target.angle ?? 0, align: target.align ?? 'left', maxWidth: target.maxWidth ?? 0, parameter: target.parameter ?? '' }
-    : { ...session.textOptions, angle: 0, align: 'left', maxWidth: 0, parameter: '' };
+    ? { text: target.text, height: target.height, angle: target.angle ?? 0, align: target.align ?? 'left', verticalAlign: target.verticalAlign ?? 'baseline', maxWidth: target.maxWidth ?? 0, parameter: target.parameter ?? '' }
+    : { ...session.textOptions, angle: 0, align: 'left', verticalAlign: 'baseline', maxWidth: 0, parameter: '' };
   const apply = (patch: TextPatch) =>
     c.updateSession((s) => (target ? editText(s, target.id, patch) : setTextOptions(s, { ...(patch.text !== undefined ? { text: patch.text } : {}), ...(patch.height !== undefined ? { height: patch.height } : {}) })));
   return <TextForm key={key} id={key} value={value} withAngle={!!target} onApply={apply} />;
 }
 
-type TextValue = { text: string; height: number; angle: number; align: TextAlign; maxWidth: number; parameter: string };
+type TextValue = { text: string; height: number; angle: number; align: TextAlign; verticalAlign: TextVerticalAlign; maxWidth: number; parameter: string };
+
+const VERTICAL: { value: TextVerticalAlign; label: string; title: string }[] = [
+  { value: 'baseline', label: 'Ligne de base', title: 'Le point d’ancrage est sous les lettres, sur la ligne de base' },
+  { value: 'middle', label: 'Milieu', title: 'Le point d’ancrage est au milieu des majuscules : un texte réduit reste centré en hauteur' },
+];
 
 const ALIGNS: { value: TextAlign; label: string; title: string }[] = [
   { value: 'left', label: 'Début', title: 'Le point d’ancrage est au début du texte' },
@@ -127,7 +132,8 @@ function TextForm(props: { id: string; value: TextValue; withAngle: boolean; onA
       )}
       {props.withAngle ? (
         <>
-          <Segmented label="Point d’ancrage" value={value.align} options={ALIGNS} onChange={(align) => onApply({ align })} />
+          <Segmented label="Point d’ancrage (longueur)" value={value.align} options={ALIGNS} onChange={(align) => onApply({ align })} />
+          <Segmented label="Point d’ancrage (hauteur)" value={value.verticalAlign} options={VERTICAL} onChange={(verticalAlign) => onApply({ verticalAlign })} />
           <LengthField
             id="sketch-text-max-width"
             label="Longueur maximale"
