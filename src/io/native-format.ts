@@ -1512,7 +1512,21 @@ function readSketchParams(v: Validator, p: Record<string, unknown>, path: string
     } else if (type === 'text') {
       const text = typeof o.text === 'string' ? o.text : (v.error(`${ep}.text`, 'texte attendu'), '');
       const angle = o.angle === undefined ? 0 : num(v, o, 'angle', ep);
-      entities.push({ id, type, anchor: str(v, o, 'anchor', ep), text, height: num(v, o, 'height', ep, { min: 0 }), ...(angle ? { angle } : {}), ...flags });
+      const align = o.align === undefined || o.align === 'left' ? undefined : o.align === 'center' || o.align === 'right' ? o.align : (v.error(`${ep}.align`, 'alignement attendu : left, center ou right'), undefined);
+      const maxWidth = o.maxWidth === undefined ? 0 : num(v, o, 'maxWidth', ep, { min: 0 });
+      const parameter = o.parameter === undefined ? undefined : typeof o.parameter === 'string' ? o.parameter : (v.error(`${ep}.parameter`, 'nom de paramètre attendu'), undefined);
+      entities.push({
+        id,
+        type,
+        anchor: str(v, o, 'anchor', ep),
+        text,
+        height: num(v, o, 'height', ep, { min: 0 }),
+        ...(angle ? { angle } : {}),
+        ...(align ? { align } : {}),
+        ...(maxWidth > 0 ? { maxWidth } : {}),
+        ...(parameter ? { parameter } : {}),
+        ...flags,
+      });
     } else if (type === 'stamp') {
       const outline = str(v, o, 'outline', ep);
       if (!isValidOutline(outline)) v.error(`${ep}.outline`, 'contour de tampon illisible');

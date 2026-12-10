@@ -76,7 +76,7 @@ export function ParametersSection(props: { tabbed?: boolean }) {
         <div class="panel-body">
           {params.length === 0 ? (
             <p class="field-help">
-              Utilisables dans les cotes et les champs : <code>largeur/2</code>
+              Utilisables dans les cotes et les champs : <code>largeur/2</code>. Entre guillemets, un texte pour une esquisse : <code>"Léa"</code>
             </p>
           ) : (
             <ul class="params-list">

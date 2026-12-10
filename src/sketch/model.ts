@@ -219,14 +219,20 @@ export function addText(sketch: SketchParams, anchor: Vec2, text: string, height
   return { sketch: { ...r.sketch, entities: [...r.sketch.entities, entity] }, textId, anchor: r.id };
 }
 
-/** Modifie le contenu, la hauteur ou l'inclinaison d'un texte. */
-export function updateText(sketch: SketchParams, id: string, patch: Partial<Pick<SketchText, 'text' | 'height' | 'angle'>>): SketchParams {
+/** Ce qui se change sur un texte ; `align: 'left'`, `maxWidth: 0` et `parameter: ''` retirent le réglage. */
+export type TextPatch = Partial<Pick<SketchText, 'text' | 'height' | 'angle' | 'align' | 'maxWidth' | 'parameter'>>;
+
+/** Modifie le contenu, la hauteur, l'inclinaison, l'alignement, la longueur maximale ou le paramètre d'un texte. */
+export function updateText(sketch: SketchParams, id: string, patch: TextPatch): SketchParams {
   return {
     ...sketch,
     entities: sketch.entities.map((e) => {
       if (e.id !== id || e.type !== 'text') return e;
       const next: SketchText = { ...e, ...patch };
       if (!next.angle) delete next.angle;
+      if (!next.align || next.align === 'left') delete next.align;
+      if (!(next.maxWidth && next.maxWidth > 0)) delete next.maxWidth;
+      if (!next.parameter) delete next.parameter;
       return next;
     }),
   };
