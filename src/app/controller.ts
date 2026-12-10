@@ -5310,9 +5310,10 @@ export class AppController {
   /** Série d'essais par défaut : le premier paramètre, ± 0,2 par pas de 0,1 autour de sa valeur. */
   defaultPrintSeries(): PrintSeries | null {
     const params = this.state.doc.parameters ?? [];
-    const first = params[0];
+    const { values, texts } = resolveParameters(params);
+    const first = params.find((p) => !texts.has(p.name.toLowerCase()));
     if (!first) return null;
-    const center = resolveParameters(params).values.get(first.name.toLowerCase()) ?? 0;
+    const center = values.get(first.name.toLowerCase()) ?? 0;
     return { parameter: first.name, mode: 'around', center, delta: 0.2, step: 0.1 };
   }
 

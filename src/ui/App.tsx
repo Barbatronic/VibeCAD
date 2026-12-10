@@ -28,8 +28,9 @@ export function App() {
   // Paramètres du projet proposés sous chaque champ numérique (cotes, distances…).
   const suggestions = useMemo((): InputSuggestion[] => {
     const params = parameters ?? [];
-    const { values } = resolveParameters(params);
-    return params.map((p) => {
+    const { values, texts } = resolveParameters(params);
+    // Les paramètres texte ne vont pas dans un champ numérique.
+    return params.filter((p) => !texts.has(p.name.toLowerCase())).map((p) => {
       const v = values.get(p.name.toLowerCase());
       return { name: p.name, detail: v === undefined ? '?' : `= ${formatNumber(v)}` };
     });

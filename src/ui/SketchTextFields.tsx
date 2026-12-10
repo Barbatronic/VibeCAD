@@ -1,14 +1,17 @@
 /**
  * Réglages d'un texte d'esquisse : avec l'outil Texte, ceux du prochain texte posé ; avec un
- * texte sélectionné, ses lettres, sa hauteur et son inclinaison (appliquées à chaque frappe
+ * texte sélectionné, ses lettres, sa hauteur, son inclinaison, son alignement sur l'ancrage, sa
+ * longueur maximale et le paramètre texte qui peut fournir ses lettres (appliqués à chaque frappe
  * valide, la saisie invalide est conservée avec son message).
  */
-import { useEffect, useState } from 'preact/hooks';
-import type { SketchText } from '../domain/model';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import type { SketchText, TextAlign } from '../domain/model';
 import { formatLength, parseLength, readNumber } from '../domain/units';
+import { resolveParameters } from '../features/parameters';
+import type { TextPatch } from '../sketch/model';
 import { editText, setTextOptions, type SketchSession } from '../sketch/session';
-import { LengthField } from './components/controls';
-import { useController } from './context';
+import { LengthField, Segmented } from './components/controls';
+import { useAppState, useController } from './context';
 
 const fmt = (v: number) => formatLength(v, 2, false);
 
@@ -29,14 +32,32 @@ export function SketchTextFields({ session }: { session: SketchSession }) {
   const target = session.tool === 'text' ? null : selected.length === 1 ? selected[0]! : null;
   if (session.tool !== 'text' && !target) return null;
   const key = target?.id ?? 'tool';
-  const value = target ? { text: target.text, height: target.height, angle: target.angle ?? 0 } : { ...session.textOptions, angle: 0 };
-  const apply = (patch: { text?: string; height?: number; angle?: number }) =>
-    c.updateSession((s) => (target ? editText(s, target.id, patch) : setTextOptions(s, patch)));
+  const value: TextValue = target
+    ? { text: target.text, height: target.height, angle: target.angle ?? 0, align: target.align ?? 'left', maxWidth: target.maxWidth ?? 0, parameter: target.parameter ?? '' }
+    : { ...session.textOptions, angle: 0, align: 'left', maxWidth: 0, parameter: '' };
+  const apply = (patch: TextPatch) =>
+    c.updateSession((s) => (target ? editText(s, target.id, patch) : setTextOptions(s, { ...(patch.text !== undefined ? { text: patch.text } : {}), ...(patch.height !== undefined ? { height: patch.height } : {}) })));
   return <TextForm key={key} id={key} value={value} withAngle={!!target} onApply={apply} />;
 }
 
-function TextForm(props: { id: string; value: { text: string; height: number; angle: number }; withAngle: boolean; onApply: (p: { text?: string; height?: number; angle?: number }) => void }) {
+type TextValue = { text: string; height: number; angle: number; align: TextAlign; maxWidth: number; parameter: string };
+
+const ALIGNS: { value: TextAlign; label: string; title: string }[] = [
+  { value: 'left', label: 'Début', title: 'Le point d’ancrage est au début du texte' },
+  { value: 'center', label: 'Milieu', title: 'Le point d’ancrage est au milieu du texte : il reste centré quand les lettres changent' },
+  { value: 'right', label: 'Fin', title: 'Le point d’ancrage est à la fin du texte' },
+];
+
+function TextForm(props: { id: string; value: TextValue; withAngle: boolean; onApply: (p: TextPatch) => void }) {
   const { value, onApply } = props;
+  const params = useAppState((s) => s.doc.parameters);
+  // Paramètres texte du projet (valeur entre guillemets), par nom tel qu'écrit.
+  const textParams = useMemo(() => {
+    const { texts } = resolveParameters(params ?? []);
+    return (params ?? []).filter((p) => texts.has(p.name.toLowerCase())).map((p) => ({ name: p.name, value: texts.get(p.name.toLowerCase())! }));
+  }, [params]);
+  const linked = value.parameter ? textParams.find((p) => p.name.toLowerCase() === value.parameter.toLowerCase()) : undefined;
+  const [maxWidth, setMaxWidth, maxWidthError, setMaxWidthError] = useField(value.maxWidth > 0 ? fmt(value.maxWidth) : '', props.id);
   const [text, setText] = useState(value.text);
   useEffect(() => setText(value.text), [value.text]);
   const [height, setHeight, heightError, setHeightError] = useField(fmt(value.height), props.id);
@@ -55,6 +76,7 @@ function TextForm(props: { id: string; value: { text: string; height: number; an
           value={text}
           maxLength={60}
           spellcheck={false}
+          disabled={!!linked}
           aria-invalid={!!textError}
           onInput={(e) => {
             const t = (e.target as HTMLInputElement).value;
@@ -64,6 +86,11 @@ function TextForm(props: { id: string; value: { text: string; height: number; an
         />
         </div>
         {textError ? <span class="field-error" role="alert">{textError}</span> : null}
+        {value.parameter ? (
+          <span class="field-help">
+            {linked ? `Lettres données par le paramètre « ${linked.name} » (panneau Paramètres).` : `Le paramètre texte « ${value.parameter} » n’existe plus : le texte garde ses dernières lettres.`}
+          </span>
+        ) : null}
       </div>
       <LengthField
         id="sketch-text-height"
@@ -98,6 +125,52 @@ function TextForm(props: { id: string; value: { text: string; height: number; an
       ) : (
         <p class="field-help">Cliquez pour poser le texte.</p>
       )}
+      {props.withAngle ? (
+        <>
+          <Segmented label="Point d’ancrage" value={value.align} options={ALIGNS} onChange={(align) => onApply({ align })} />
+          <LengthField
+            id="sketch-text-max-width"
+            label="Longueur maximale"
+            help="Vide : pas de limite. Un texte plus long est réduit pour y tenir."
+            value={maxWidth}
+            error={maxWidthError}
+            min={0}
+            onInput={(t) => {
+              setMaxWidth(t);
+              if (t.trim() === '') {
+                setMaxWidthError(null);
+                onApply({ maxWidth: 0 });
+                return;
+              }
+              const r = parseLength(t, { label: 'La longueur maximale', min: 1 });
+              setMaxWidthError(r.ok ? null : r.error);
+              if (r.ok) onApply({ maxWidth: r.value });
+            }}
+          />
+          <label class="field">
+            <span class="field-label">Lettres données par un paramètre</span>
+            <select
+              id="sketch-text-parameter"
+              class="select"
+              value={linked?.name ?? ''}
+              disabled={textParams.length === 0 && !value.parameter}
+              onChange={(e) => {
+                const name = (e.target as HTMLSelectElement).value;
+                const p = textParams.find((q) => q.name === name);
+                onApply(p ? { parameter: p.name, ...(p.value.trim() ? { text: p.value } : {}) } : { parameter: '' });
+              }}
+            >
+              <option value="">Aucun (lettres tapées ici)</option>
+              {textParams.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.name} = « {p.value} »
+                </option>
+              ))}
+            </select>
+            {textParams.length === 0 ? <span class="field-help">Créez d’abord un paramètre texte, par exemple prenom = "Léa".</span> : null}
+          </label>
+        </>
+      ) : null}
     </div>
   );
 }

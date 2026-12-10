@@ -222,6 +222,8 @@ export interface FabricationSettings {
 /**
  * Variable du projet : un nom (lettres, chiffres, _) et sa valeur, donnée par une équation qui peut
  * utiliser d'autres paramètres (ex. `entraxe = largeur - 2*marge`). Unité : mm (ou ° pour un angle).
+ * Une valeur entre guillemets (`"Léa"`) fait un paramètre texte, pour les lettres d'un texte
+ * d'esquisse ; il n'entre pas dans les équations.
  */
 export interface ProjectParameter {
   name: string;
@@ -793,7 +795,21 @@ export interface SketchText extends CurveFlags {
   text: string;
   height: number;
   angle?: number;
+  /**
+   * Position de `anchor` sur la ligne de base : début (`left`, défaut), milieu (`center`) ou fin
+   * (`right`) du texte. Centré, un texte qui change de longueur reste centré sur son ancrage.
+   */
+  align?: TextAlign;
+  /** Longueur maximale (mm) : un texte plus long est réduit (hauteur diminuée) pour y tenir. */
+  maxWidth?: number;
+  /**
+   * Paramètre texte du projet qui fournit les lettres (ex. `prenom = "Léa"`) : `text` en reçoit la
+   * valeur à chaque changement des paramètres.
+   */
+  parameter?: string;
 }
+
+export type TextAlign = 'left' | 'center' | 'right';
 
 /**
  * Tampon : forme vectorielle posée en un seul élément. `anchor` est le centre de la forme, `size`

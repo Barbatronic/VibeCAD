@@ -66,7 +66,9 @@ nommés, utilisables dans les équations des étapes et des cotes.
 - `expression` : un nombre ou une équation (`+ - * /`, aussi `× ÷`, parenthèses, virgule
   décimale, `pi`, noms d'autres paramètres, dans n'importe quel ordre de la liste). Une équation
   invalide (nom inconnu, boucle) est signalée dans le panneau ; les valeurs qui en dépendent
-  gardent leur dernière valeur.
+  gardent leur dernière valeur. Une valeur entre guillemets (`"Léa"`, aussi `« Léa »`) fait un
+  paramètre texte : il ne compte pas dans les équations et donne ses lettres aux textes d'esquisse
+  qui le désignent (`parameter`).
 
 Une étape dont un champ est lié à un paramètre porte un champ facultatif `expressions` (nom du
 champ dans le panneau → équation), par exemple `"expressions": { "distance": "ep*2" }` pour une
@@ -160,7 +162,7 @@ recalculé à l'ouverture.
 | `arc` | `center`, `start`, `end` : points ; l'arc va de `start` à `end` dans le sens trigonométrique. Le rayon est la distance centre–départ ; le solveur maintient l'arrivée à la même distance. Les cotes `radius` / `diameter` acceptent un arc dans leur champ `circle` |
 | `ellipse` | `center`, `major` : points (centre, bout du grand axe : rayon et orientation) ; `minorRadius` : demi-axe perpendiculaire. Les cotes `radius` / `diameter` visent alors le petit axe ; le grand axe se cote par une distance entre `center` et `major` |
 | `spline` | `points` : au moins deux points par lesquels passe la courbe ; `closed` : fermée ou non. Courbe de Catmull-Rom uniforme, enregistrée comme une suite de courbes de Bézier cubiques (extrémités d'une spline ouverte : tangente naturelle). Une spline ouverte relie ses deux extrémités dans un contour, comme un segment |
-| `text` | `anchor` : point en bas à gauche de la première lettre, sur la ligne de base ; `text` : la ligne de texte ; `height` : hauteur des majuscules (mm) ; `angle` (facultatif) : inclinaison en degrés, sens trigonométrique. Chaque contour de lettre (police Open Sans Bold intégrée) compte dans le profil ; la face latérale engendrée par un morceau de lettre est nommée `<texte>:<lettre>.<contour>.<morceau>` |
+| `text` | `anchor` : point en bas à gauche de la première lettre, sur la ligne de base ; `text` : la ligne de texte ; `height` : hauteur des majuscules (mm) ; `angle` (facultatif) : inclinaison en degrés, sens trigonométrique ; `align` (facultatif) : `left` (défaut), `center` ou `right`, place de `anchor` sur la ligne de base (début, milieu ou fin du texte) ; `maxWidth` (facultatif, mm) : longueur maximale, un texte plus long est réduit pour y tenir ; `parameter` (facultatif) : nom d'un paramètre texte du projet, dont la valeur remplace `text` quand les paramètres changent. Chaque contour de lettre (police Open Sans Bold intégrée) compte dans le profil ; la face latérale engendrée par un morceau de lettre est nommée `<texte>:<lettre>.<contour>.<morceau>` |
 | `stamp` | `anchor` : point au centre de la forme ; `name` : son nom ; `outline` : le contour lui-même, normalisé (`M x y L x y C x y x y x y Z`, y vers le haut, centré sur 0, 0, plus grand côté égal à 1), pour que le projet s'ouvre sans la galerie ; `size` : plus grand côté (mm) ; `angle` (facultatif) : rotation en degrés, sens trigonométrique. Chaque contour compte dans le profil ; la face latérale engendrée par un morceau est nommée `<tampon>:0.<contour>.<morceau>` |
 
 Segments et cercles acceptent deux champs facultatifs :

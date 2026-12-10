@@ -33,6 +33,7 @@ import {
   addText,
   updateStamp,
   updateText,
+  type TextPatch,
   arcGeometry,
   arcPointAt,
   arePointsCoincident,
@@ -672,8 +673,8 @@ export function setTextOptions(s: SketchSession, patch: Partial<TextOptions>): S
   return { ...s, textOptions: { ...s.textOptions, ...patch } };
 }
 
-/** Change le contenu, la hauteur ou l'inclinaison (degrés) d'un texte de l'esquisse. */
-export function editText(s: SketchSession, id: string, patch: { text?: string; height?: number; angle?: number }): SketchSession {
+/** Change le contenu, la hauteur, l'inclinaison (degrés), l'alignement, la longueur maximale ou le paramètre d'un texte. */
+export function editText(s: SketchSession, id: string, patch: TextPatch): SketchSession {
   const e = s.sketch.entities.find((x) => x.id === id);
   if (!e || e.type !== 'text') return s;
   const text = patch.text ?? e.text;
