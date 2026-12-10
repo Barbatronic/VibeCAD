@@ -1513,6 +1513,7 @@ function readSketchParams(v: Validator, p: Record<string, unknown>, path: string
       const text = typeof o.text === 'string' ? o.text : (v.error(`${ep}.text`, 'texte attendu'), '');
       const angle = o.angle === undefined ? 0 : num(v, o, 'angle', ep);
       const align = o.align === undefined || o.align === 'left' ? undefined : o.align === 'center' || o.align === 'right' ? o.align : (v.error(`${ep}.align`, 'alignement attendu : left, center ou right'), undefined);
+      const verticalAlign = o.verticalAlign === undefined || o.verticalAlign === 'baseline' ? undefined : o.verticalAlign === 'middle' ? o.verticalAlign : (v.error(`${ep}.verticalAlign`, 'hauteur d’ancrage attendue : baseline ou middle'), undefined);
       const maxWidth = o.maxWidth === undefined ? 0 : num(v, o, 'maxWidth', ep, { min: 0 });
       const parameter = o.parameter === undefined ? undefined : typeof o.parameter === 'string' ? o.parameter : (v.error(`${ep}.parameter`, 'nom de paramètre attendu'), undefined);
       entities.push({
@@ -1523,6 +1524,7 @@ function readSketchParams(v: Validator, p: Record<string, unknown>, path: string
         height: num(v, o, 'height', ep, { min: 0 }),
         ...(angle ? { angle } : {}),
         ...(align ? { align } : {}),
+        ...(verticalAlign ? { verticalAlign } : {}),
         ...(maxWidth > 0 ? { maxWidth } : {}),
         ...(parameter ? { parameter } : {}),
         ...flags,
