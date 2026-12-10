@@ -69,7 +69,7 @@ describe('paramètres texte', () => {
   });
 
   it('se garde dans le fichier (schéma respecté)', () => {
-    const { doc } = withText({ parameter: 'prenom', align: 'center', maxWidth: 40 }, [{ name: 'prenom', expression: '"Léa"' }]);
+    const { doc } = withText({ parameter: 'prenom', align: 'center', verticalAlign: 'middle', maxWidth: 40 }, [{ name: 'prenom', expression: '"Léa"' }]);
     const text = serializeDocument(doc);
     const parsed = parseNativeFile(text);
     expect(parsed.ok && parsed.doc.parts).toEqual(doc.parts);
@@ -113,9 +113,20 @@ describe('texte centré et longueur maximale', () => {
     expect(textSize({ ...e, text: 'Léa' }).height).toBe(11);
   });
 
+  it('ancrage au milieu : les majuscules sont centrées sur l’ancrage, même réduites', () => {
+    const r = addText(emptySketch(XY), { x: 0, y: 4 }, 'Marie-Hélène', 11);
+    const sk = updateText(r.sketch, r.textId, { verticalAlign: 'middle', maxWidth: 40 });
+    const e = sk.entities.find((x) => x.id === r.textId) as SketchText;
+    const h = textSize(e).height;
+    const f = textFrame(sk, e)!;
+    // Cadre : de −0,3 h à 1,05 h autour de la ligne de base, qui est à 4 − h/2.
+    expect(Math.min(...f.map((p) => p.y))).toBeCloseTo(4 - h / 2 - 0.3 * h, 9);
+    expect(Math.max(...f.map((p) => p.y))).toBeCloseTo(4 - h / 2 + 1.05 * h, 9);
+  });
+
   it('les réglages par défaut ne sont pas écrits', () => {
     const r = addText(emptySketch(XY), { x: 0, y: 0 }, 'A', 10);
-    const sk = updateText(updateText(r.sketch, r.textId, { align: 'center', maxWidth: 30, parameter: 'p' }), r.textId, { align: 'left', maxWidth: 0, parameter: '' });
+    const sk = updateText(updateText(r.sketch, r.textId, { align: 'center', verticalAlign: 'middle', maxWidth: 30, parameter: 'p' }), r.textId, { align: 'left', verticalAlign: 'baseline', maxWidth: 0, parameter: '' });
     const e = sk.entities.find((x) => x.id === r.textId)!;
     expect(Object.keys(e).sort()).toEqual(['anchor', 'height', 'id', 'text', 'type']);
   });
