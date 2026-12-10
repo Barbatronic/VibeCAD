@@ -22,11 +22,21 @@ export type ProjectImport =
   | { ok: true; kind: 'ensemble'; doc: CadDocument; subassemblyId: Id; name: string; parts: number; warnings: string[] }
   | { ok: false; error: string };
 
-/** Étape sans équation (la valeur calculée est déjà dans ses paramètres). */
+/**
+ * Étape sans équation (la valeur calculée est déjà dans ses paramètres) ; ses textes gardent leurs
+ * lettres mais ne suivent plus de paramètre texte (sinon ils se relieraient à un homonyme du projet).
+ */
 function frozen(f: Feature): Feature {
   const { expressions: _e, ...rest } = f;
   if (rest.type !== 'sketch') return rest as Feature;
-  return { ...rest, params: { ...rest.params, constraints: rest.params.constraints.map((c) => ('expression' in c ? (({ expression: _x, ...k }) => k)(c) : c)) } } as Feature;
+  return {
+    ...rest,
+    params: {
+      ...rest.params,
+      constraints: rest.params.constraints.map((c) => ('expression' in c ? (({ expression: _x, ...k }) => k)(c) : c)),
+      entities: rest.params.entities.map((e) => (e.type === 'text' && e.parameter ? (({ parameter: _p, ...k }) => k)(e) : e)),
+    },
+  } as Feature;
 }
 
 const prefixOf = (id: string) => (id.includes('-') ? id.slice(0, id.indexOf('-')) : 'id');

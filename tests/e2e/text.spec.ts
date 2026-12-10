@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, clickSketch, clickTool, finishSketch, openApp, PLATE_VOLUME, session, volumes, worldToScreen } from './helpers';
+import { appState, buildPlateViaUi, clickSketch, clickTool, finishSketch, openApp, PLATE_VOLUME, session, volumes, worldToScreen, showLeftTab } from './helpers';
 
 test('texte : poser, modifier dans le panneau, graver dans la plaque', async ({ page }) => {
   await openApp(page);
@@ -42,6 +42,7 @@ test('texte : lettres données par un paramètre texte, centré sur son ancrage'
   await page.waitForTimeout(400);
 
   // Paramètre texte : une valeur entre guillemets.
+  await showLeftTab(page, 'parameters');
   await page.getByRole('button', { name: 'Ajouter un paramètre' }).click();
   const name$ = page.getByLabel('Nom du paramètre 1');
   await name$.fill('prenom');

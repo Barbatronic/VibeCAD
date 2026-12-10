@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { CadDocument, SketchText } from '../../src/domain/model';
 import { applyParameters, parameterUses, renameParameterUses, resolveParameters, textParameterValue } from '../../src/features/parameters';
 import { parseNativeFile, serializeDocument } from '../../src/io/native-format';
+import { importProject } from '../../src/io/import-subassembly';
 import { addText, emptySketch, updateText } from '../../src/sketch/model';
 import { textContours, textFrame, textSize, textWidth } from '../../src/sketch/text';
 import { buildPlateDocument } from '../helpers/plate';
@@ -122,6 +123,19 @@ describe('texte centré et longueur maximale', () => {
     // Cadre : de −0,3 h à 1,05 h autour de la ligne de base, qui est à 4 − h/2.
     expect(Math.min(...f.map((p) => p.y))).toBeCloseTo(4 - h / 2 - 0.3 * h, 9);
     expect(Math.max(...f.map((p) => p.y))).toBeCloseTo(4 - h / 2 + 1.05 * h, 9);
+  });
+
+  it('importé dans un autre projet, un texte garde ses lettres mais plus son lien', () => {
+    const { doc } = withText({ parameter: 'prenom' }, [{ name: 'prenom', expression: '"Léa"' }]);
+    const host = { ...buildPlateDocument().doc, parameters: [{ name: 'prenom', expression: '"Hugo"' }] };
+    const r = importProject(host, serializeDocument(applyParameters(doc)), 'porte-cles.vibecad');
+    expect(r.ok).toBe(true);
+    const texts = r.ok ? r.doc.parts.flatMap((p) => p.features.flatMap((f) => (f.type === 'sketch' ? f.params.entities.filter((e): e is SketchText => e.type === 'text') : []))) : [];
+    expect(texts.map((t) => [t.text, t.parameter])).toEqual([['Léa', undefined]]);
+    // Le paramètre « prenom » du projet d'accueil ne le change pas.
+    const after = r.ok ? applyParameters(r.doc) : host;
+    const again = after.parts.flatMap((p) => p.features.flatMap((f) => (f.type === 'sketch' ? f.params.entities.filter((e): e is SketchText => e.type === 'text') : [])));
+    expect(again.map((t) => t.text)).toEqual(['Léa']);
   });
 
   it('les réglages par défaut ne sont pas écrits', () => {

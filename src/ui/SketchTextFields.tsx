@@ -43,14 +43,14 @@ export function SketchTextFields({ session }: { session: SketchSession }) {
 type TextValue = { text: string; height: number; angle: number; align: TextAlign; verticalAlign: TextVerticalAlign; maxWidth: number; parameter: string };
 
 const VERTICAL: { value: TextVerticalAlign; label: string; title: string }[] = [
-  { value: 'baseline', label: 'Ligne de base', title: 'Le point d’ancrage est sous les lettres, sur la ligne de base' },
-  { value: 'middle', label: 'Milieu', title: 'Le point d’ancrage est au milieu des majuscules : un texte réduit reste centré en hauteur' },
+  { value: 'baseline', label: 'Ligne de base', title: 'Ligne de base' },
+  { value: 'middle', label: 'Milieu', title: 'Milieu des majuscules : reste centré en hauteur quand le texte est réduit' },
 ];
 
 const ALIGNS: { value: TextAlign; label: string; title: string }[] = [
-  { value: 'left', label: 'Début', title: 'Le point d’ancrage est au début du texte' },
-  { value: 'center', label: 'Milieu', title: 'Le point d’ancrage est au milieu du texte : il reste centré quand les lettres changent' },
-  { value: 'right', label: 'Fin', title: 'Le point d’ancrage est à la fin du texte' },
+  { value: 'left', label: 'Début', title: 'Début du texte' },
+  { value: 'center', label: 'Milieu', title: 'Reste centré quand les lettres changent' },
+  { value: 'right', label: 'Fin', title: 'Fin du texte' },
 ];
 
 function TextForm(props: { id: string; value: TextValue; withAngle: boolean; onApply: (p: TextPatch) => void }) {
