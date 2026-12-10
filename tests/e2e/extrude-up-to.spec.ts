@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { appState, buildPlateViaUi, clickSketch, expectVolume, finishSketch, openApp, PLATE_VOLUME, session, clickTool } from './helpers';
+import { appState, buildPlateViaUi, clickSketch, expectVolume, finishSketch, openApp, PLATE_VOLUME, session, clickTool, historyList } from './helpers';
 
 async function partPointOnScreen(page: Page, p: { x: number; y: number; z: number }) {
   const box = (await page.locator('.vp-canvas').boundingBox())!;
@@ -52,5 +52,5 @@ test('extrusion jusqu’à une face : un plot monte jusqu’au haut d’une tour
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
   // Le plot (Ø 6) dépasse la plaque de 15 mm, jusqu'à z = 20.
   await expectVolume(page, PLATE_VOLUME + 9000 + Math.PI * 9 * 15);
-  await expect(page.getByRole('list', { name: /Étapes de construction/ }).getByText('jusqu’à une face')).toBeVisible();
+  await expect((await historyList(page)).getByText('jusqu’à une face')).toBeVisible();
 });

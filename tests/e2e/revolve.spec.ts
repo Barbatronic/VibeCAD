@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, clickSketch, clickTool, expectVolume, finishSketch, moveSketch, openApp, session } from './helpers';
+import { appState, clickSketch, clickTool, expectVolume, finishSketch, moveSketch, openApp, session, historyList } from './helpers';
 
 test('révolution : un rectangle tourné autour de l’axe Y donne un anneau, puis un demi-anneau', async ({ page }) => {
   await openApp(page);
@@ -26,7 +26,7 @@ test('révolution : un rectangle tourné autour de l’axe Y donne un anneau, pu
   await page.screenshot({ path: 'tests/output/e2e-revolution.png' });
 
   // Modifier : 180°.
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Révolution 1' }).dblclick();
   await page.locator('#draft-angle').fill('180');
   await expect(page.getByText('Aperçu à jour')).toBeVisible();
@@ -81,5 +81,5 @@ test('révolution en poche : une gorge creusée dans un bloc, aperçu en rouge',
   await page.screenshot({ path: 'tests/output/e2e-revolution-poche.png' });
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
   await expectVolume(page, 50000 - Math.PI * (400 - 100) * 20);
-  await expect(page.getByRole('list', { name: /Étapes de construction/ }).getByText(/creusée/)).toBeVisible();
+  await expect((await historyList(page)).getByText(/creusée/)).toBeVisible();
 });

@@ -2,7 +2,7 @@ import { addFeature, addPart, findPart, makeFilletFeature, makePrimitiveFeature 
 import { serializeDocument } from '../../src/io/native-format';
 import { buildPlateDocument, topFrontEdge } from '../helpers/plate';
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, clickSketch, expectVolume, finishSketch, moveSketch, openApp, PLATE_VOLUME, session, worldToScreen, clickTool } from './helpers';
+import { appState, buildPlateViaUi, clickSketch, expectVolume, finishSketch, moveSketch, openApp, PLATE_VOLUME, session, worldToScreen, clickTool, historyList } from './helpers';
 
 test('projeter le bord du trou, cercle concentrique, cote d’angle sur une arête reprise, construction', async ({ page }) => {
   await openApp(page);
@@ -149,7 +149,7 @@ test('projeter : les arêtes de la pièce avant l’esquisse, même arrondies pa
   await openApp(page);
   await page.evaluate((t) => (window as any).vibecad.controller.loadFromText(t, { savedAt: null, dirty: false }), serializeDocument(doc));
   await expect.poll(() => appState(page, (s) => !!s.display[s.doc.parts[0].id]?.mesh)).toBe(true);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Esquisse 2' }).dblclick();
   await expect.poll(() => appState(page, (s) => s.mode.kind)).toBe('sketch');
   await clickTool(page, 'sk-project');
@@ -181,7 +181,7 @@ test('projeter dans une pièce isolée : seules ses arêtes sont proposées (les
   await page.evaluate((t) => (window as any).vibecad.controller.loadFromText(t, { savedAt: null, dirty: false }), serializeDocument(doc));
   await expect.poll(() => appState(page, (s) => s.doc.parts.every((p: any) => s.display[p.id]?.mesh))).toBe(true);
   const fromOthers = async () => ((await session(page))?.projectable ?? []).filter((c: any) => c.partId).length;
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   // Sans isolement : les arêtes du pavé sont proposées aussi.
   await page.evaluate((id) => (window as any).vibecad.controller.setActivePart(id), ids.partId);
   await history.locator('.feature-main', { hasText: 'Esquisse 2' }).dblclick();

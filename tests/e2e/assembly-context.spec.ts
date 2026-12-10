@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { addFeature, addInstance, addPart, findPart, makePrimitiveFeature } from '../../src/domain/document';
-import { appState, clickSketch, clickTool, finishSketch, openApp, session, worldToScreen } from './helpers';
+import { appState, clickSketch, clickTool, finishSketch, openApp, session, worldToScreen, historyList } from './helpers';
 import { buildPlateDocument } from '../helpers/plate';
 
 /** Plaque 60 × 30 × 5 (fixe) et bloc 20 × 20 × 10, inséré 20 mm au-dessus et décalé de 40 en X. */
@@ -86,7 +86,7 @@ test('conception dans l’assemblage : esquisse du bloc posée sur la plaque voi
   // Lien figé depuis l'historique : le bloc redescend, l'esquisse ne bouge plus.
   await page.click('#tab-parts');
   await page.locator('.part-select', { hasText: 'Bloc' }).click();
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(history).toContainText('sur une voisine dans l’assemblage');
   await page.getByRole('button', { name: /Figer la place de la voisine/ }).click();
   await expect(history).toContainText('(figée)');

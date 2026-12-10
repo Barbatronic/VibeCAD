@@ -7,15 +7,14 @@ import {
   finishSketch,
   openApp,
   PLATE_VOLUME,
-  WIDE_PLATE_VOLUME,
-} from './helpers';
+  WIDE_PLATE_VOLUME, historyList } from './helpers';
 
 test('parcours de la plaque percée, modification de la largeur, annuler et rétablir', async ({ page }) => {
   await openApp(page);
   await buildPlateViaUi(page);
 
   // Historique lisible : 4 étapes sans erreur.
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(history.getByRole('listitem')).toHaveCount(4);
   await expect(page.locator('.status-badge')).toHaveCount(0);
 
@@ -50,7 +49,7 @@ test('parcours de la plaque percée, modification de la largeur, annuler et rét
 test('une erreur de contour ouvert est expliquée et récupérable', async ({ page }) => {
   await openApp(page);
   await buildPlateViaUi(page);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Esquisse 1' }).dblclick();
   await expect.poll(() => appState(page, (s) => s.mode.kind)).toBe('sketch');
   // Supprime le segment du haut du rectangle : le contour devient ouvert.

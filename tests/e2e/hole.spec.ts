@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { buildPlateViaUi, clickSketch, expectVolume, finishSketch, openApp, PLATE_VOLUME, session, worldToScreen, clickTool } from './helpers';
+import { buildPlateViaUi, clickSketch, expectVolume, finishSketch, openApp, PLATE_VOLUME, session, worldToScreen, clickTool, historyList } from './helpers';
 
 const cylinder = (d: number, h: number) => Math.PI * (d / 2) ** 2 * h;
 
@@ -31,7 +31,7 @@ test('perçage : un trou lamé M4 au centre d’un cercle dessiné sur la face d
   await expect(page.getByText('Aperçu à jour')).toBeVisible();
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
   await expectVolume(page, PLATE_VOLUME - cylinder(8, 4.4) - cylinder(4.5, 0.6));
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(history).toContainText('Perçage 1');
   await expect(history).toContainText('M4 lamé, traversant');
   await page.screenshot({ path: 'tests/output/e2e-percage.png' });

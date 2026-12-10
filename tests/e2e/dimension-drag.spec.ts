@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, session } from './helpers';
+import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, session, historyList } from './helpers';
 
 test('déplacer une cote à la souris : la pièce ne change pas, double-clic toujours possible, conservé au rechargement', async ({ page }) => {
   await openApp(page);
   await buildPlateViaUi(page);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Esquisse 1' }).dblclick();
   await expect.poll(() => appState(page, (s) => s.mode.kind)).toBe('sketch');
   await page.waitForTimeout(450);
