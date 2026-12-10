@@ -36,8 +36,8 @@ describe('découpe laser : pièces mal placées', () => {
     expect(w).toEqual(['Pièces qui se chevauchent (Contreplaqué 3 mm) : « A », « B ».']);
   });
 
-  it('les exemplaires sont nommés', () => {
-    const w = placementWarnings([square('Roue', 290, 150, 40, 0, 1)], material);
-    expect(w).toEqual(['« Roue » (exemplaire 2) dépasse de sa plaque (Contreplaqué 3 mm).']);
+  it('les exemplaires sont nommés par leur numéro, une seule fois', () => {
+    const w = placementWarnings([square('Roue 2', 290, 150, 40, 0, 1)], material);
+    expect(w).toEqual(['« Roue 2 » dépasse de sa plaque (Contreplaqué 3 mm).']);
   });
 });

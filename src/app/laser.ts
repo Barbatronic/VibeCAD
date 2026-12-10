@@ -459,10 +459,8 @@ export function laserLayout(
 export function placementWarnings(placed: readonly PlacedOutline[], material: LaserMaterial): string[] {
   if (placed.length === 0) return [];
   const { outside, overlap } = placementProblems(placed, material.sheet);
-  const name = (i: number) => {
-    const p = placed[i]!;
-    return p.copy > 0 ? `« ${p.name} » (exemplaire ${p.copy + 1})` : `« ${p.name} »`;
-  };
+  // Le nom d'une pièce en plusieurs exemplaires porte déjà son numéro (« Roue 2 »).
+  const name = (i: number) => `« ${placed[i]!.name} »`;
   const out = [...outside].map((i) => `${name(i)} dépasse de sa plaque (${material.name}).`);
   if (overlap.size) out.push(`Pièces qui se chevauchent (${material.name}) : ${[...overlap].map(name).join(', ')}.`);
   return out;
