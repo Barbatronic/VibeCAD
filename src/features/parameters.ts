@@ -2,6 +2,8 @@
  * Paramètres du projet : calcul de leurs valeurs (dans l'ordre de leurs dépendances), puis report
  * dans les étapes et les cotes d'esquisse qui portent une équation. Un champ d'étape est désigné
  * par son nom dans le panneau (`distance`, `x`, `tx`…), traduit ici en chemin dans les paramètres.
+ * Un paramètre écrit entre guillemets (`prenom = "Léa"`) est un texte : il donne les lettres des
+ * textes d'esquisse qui le désignent, et ne s'utilise pas dans les équations.
  */
 import type { CadDocument, Feature, ProjectParameter } from '../domain/model';
 import { evaluateExpression, expressionNames } from '../domain/units';
@@ -9,13 +11,22 @@ import { evaluateExpression, expressionNames } from '../domain/units';
 export interface ResolvedParameters {
   /** Valeurs par nom en minuscules. */
   values: Map<string, number>;
+  /** Valeurs des paramètres texte, par nom en minuscules. */
+  texts: Map<string, string>;
   /** Problème de chaque paramètre fautif (par nom tel qu'écrit). */
   errors: Map<string, string>;
+}
+
+/** Lettres d'un paramètre texte (valeur entre guillemets droits, « » ou “ ”), sinon `null`. */
+export function textParameterValue(expression: string): string | null {
+  const m = /^\s*(?:"(.*)"|«\s*(.*?)\s*»|“(.*)”)\s*$/su.exec(expression);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null;
 }
 
 /** Valeurs des paramètres ; un paramètre peut utiliser ceux définis ailleurs dans la liste. */
 export function resolveParameters(params: readonly ProjectParameter[]): ResolvedParameters {
   const values = new Map<string, number>();
+  const texts = new Map<string, string>();
   const errors = new Map<string, string>();
   const known = new Set<string>();
   const pending: ProjectParameter[] = [];
@@ -24,7 +35,9 @@ export function resolveParameters(params: readonly ProjectParameter[]): Resolved
     if (known.has(key)) errors.set(p.name, `Le nom « ${p.name} » est déjà utilisé par un autre paramètre.`);
     else {
       known.add(key);
-      pending.push(p);
+      const text = textParameterValue(p.expression);
+      if (text !== null) texts.set(key, text);
+      else pending.push(p);
     }
   }
   let progress = true;
@@ -34,8 +47,9 @@ export function resolveParameters(params: readonly ProjectParameter[]): Resolved
       const p = pending[i]!;
       const names = expressionNames(p.expression);
       const missing = names.find((n) => !known.has(n));
-      if (missing) {
-        errors.set(p.name, `« ${missing} » n’est pas un paramètre du projet.`);
+      const text = names.find((n) => texts.has(n));
+      if (missing || text) {
+        errors.set(p.name, missing ? `« ${missing} » n’est pas un paramètre du projet.` : `« ${text} » est un texte : il ne s’utilise pas dans une équation.`);
         pending.splice(i--, 1);
         progress = true;
         continue;
@@ -50,7 +64,7 @@ export function resolveParameters(params: readonly ProjectParameter[]): Resolved
   }
   // Ce qui reste dépend de soi-même, directement ou par d'autres paramètres.
   for (const p of pending) errors.set(p.name, `« ${p.name} » dépend de lui-même (boucle entre paramètres).`);
-  return { values, errors };
+  return { values, texts, errors };
 }
 
 /** Chemin du réglage d'un champ du panneau (nom du champ → chemin dans `params`). */
@@ -94,7 +108,7 @@ export function applyFieldValue(feature: Feature, field: string, value: number):
  * invalide (paramètre supprimé, boucle) laisse la dernière valeur en place.
  */
 export function applyParameters(doc: CadDocument): CadDocument {
-  const { values } = resolveParameters(doc.parameters ?? []);
+  const { values, texts } = resolveParameters(doc.parameters ?? []);
   let changed = false;
   const parts = doc.parts.map((part) => {
     let partChanged = false;
@@ -114,6 +128,16 @@ export function applyParameters(doc: CadDocument): CadDocument {
           return { ...c, value: r.value };
         });
         if (constraintsChanged) next = { ...next, params: { ...next.params, constraints } };
+        // Textes liés à un paramètre texte : ils en reprennent les lettres (un texte vide n'est pas repris).
+        let textsChanged = false;
+        const entities = next.params.entities.map((e) => {
+          if (e.type !== 'text' || !e.parameter) return e;
+          const value = texts.get(e.parameter.toLowerCase());
+          if (value === undefined || value.trim() === '' || value === e.text) return e;
+          textsChanged = true;
+          return { ...e, text: value };
+        });
+        if (textsChanged) next = { ...next, params: { ...next.params, entities } };
       }
       if (next !== f && JSON.stringify(next.params) !== JSON.stringify(f.params)) {
         partChanged = true;
@@ -138,6 +162,7 @@ export function parameterUses(doc: CadDocument, name: string): string[] {
     for (const f of part.features) {
       if (Object.values(f.expressions ?? {}).some((e) => usesName(e, name))) out.push(f.name);
       if (f.type === 'sketch' && f.params.constraints.some((c) => 'value' in c && c.expression && usesName(c.expression, name))) out.push(`${f.name} (cote)`);
+      if (f.type === 'sketch' && f.params.entities.some((e) => e.type === 'text' && e.parameter?.toLowerCase() === name.toLowerCase())) out.push(`${f.name} (texte)`);
     }
   return out;
 }
@@ -156,7 +181,14 @@ export function renameParameterUses(doc: CadDocument, from: string, to: string):
       let next: Feature = f;
       if (f.expressions) next = { ...next, expressions: Object.fromEntries(Object.entries(f.expressions).map(([k, e]) => [k, renameIn(e, from, to)])) };
       if (next.type === 'sketch') {
-        next = { ...next, params: { ...next.params, constraints: next.params.constraints.map((c) => ('value' in c && c.expression ? { ...c, expression: renameIn(c.expression, from, to) } : c)) } };
+        next = {
+          ...next,
+          params: {
+            ...next.params,
+            constraints: next.params.constraints.map((c) => ('value' in c && c.expression ? { ...c, expression: renameIn(c.expression, from, to) } : c)),
+            entities: next.params.entities.map((e) => (e.type === 'text' && e.parameter?.toLowerCase() === from.toLowerCase() ? { ...e, parameter: to } : e)),
+          },
+        };
       }
       return next;
     }),
