@@ -15,6 +15,11 @@ export interface FeatureDraft<F extends Feature = Feature> {
   fields: Record<string, string>;
   /** Erreur de saisie par champ (absent : champ valide). */
   errors: Record<string, string>;
+  /**
+   * Étapes créées avec l'opération, insérées juste avant elle si elle s'en sert (l'esquisse posée
+   * sur la face choisie pour une extrusion ou une poche).
+   */
+  extra?: Feature[];
 }
 
 export interface SketchOption {

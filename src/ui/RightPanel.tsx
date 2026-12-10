@@ -193,7 +193,7 @@ function FeaturePanel() {
   const f = draft.feature;
   const def = definitionOf(f);
   const Panel = FEATURE_PANELS[f.type];
-  const sketches = part.features
+  const sketches = [...part.features, ...(draft.extra ?? [])]
     .filter((x) => x.type === 'sketch')
     .map((x) => ({ id: x.id, name: x.name, closed: sketchResults?.find((r) => r.featureId === x.id)?.profile.ok ?? null }));
   return (
