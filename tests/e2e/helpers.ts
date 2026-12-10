@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** Les parcours de test utilisent tous les outils : niveau Expert par l'adresse. */
 export const DEV_URL = 'http://localhost:5174/?niveau=expert';
@@ -216,4 +216,18 @@ export async function openExport(page: Page, format: 'STEP' | '3MF' | 'STL' | 'G
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
   return dialog;
+}
+
+/** Ouvre un onglet du volet de gauche (atelier Pièces ; sans effet ailleurs). */
+export async function showLeftTab(page: Page, tab: 'parts' | 'history' | 'parameters'): Promise<void> {
+  const button = page.locator(`#left-tab-${tab}`);
+  if ((await button.count()) && (await button.getAttribute('aria-selected')) !== 'true') await button.click();
+}
+
+/** Liste des étapes : onglet Historique ouvert, esquisses rangées sous leur étape dépliées. */
+export async function historyList(page: Page): Promise<Locator> {
+  await showLeftTab(page, 'history');
+  const closed = page.locator('.history-list .step-toggle[aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
+  return page.getByRole('list', { name: /Étapes de construction/ });
 }

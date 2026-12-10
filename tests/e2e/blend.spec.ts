@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, clickTool, expectVolume, openApp, PLATE_VOLUME, worldToScreen } from './helpers';
+import { appState, buildPlateViaUi, clickTool, expectVolume, openApp, PLATE_VOLUME, worldToScreen, historyList } from './helpers';
 
 test('congé sur des arêtes choisies à la souris, avec aperçu', async ({ page }) => {
   await openApp(page);
@@ -28,7 +28,7 @@ test('congé sur des arêtes choisies à la souris, avec aperçu', async ({ page
   await expect(page.getByText('Aperçu à jour')).toBeVisible();
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
   await expectVolume(page, PLATE_VOLUME - 2 * 60 * (4 - Math.PI));
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(history.locator('.feature-main', { hasText: 'Congé 1' })).toBeVisible();
   await page.screenshot({ path: 'tests/output/e2e-conge.png' });
 });

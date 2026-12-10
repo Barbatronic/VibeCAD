@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, clickSketch, clickTool, expectVolume, finishSketch, openApp, PLATE_VOLUME, session, worldToScreen } from './helpers';
+import { appState, buildPlateViaUi, clickSketch, clickTool, expectVolume, finishSketch, openApp, PLATE_VOLUME, session, worldToScreen, historyList } from './helpers';
 
 const disc = (d: number) => Math.PI * (d / 2) ** 2;
 const starArea = (teeth: number, tip: number, root: number) => teeth * (tip / 2) * (root / 2) * Math.sin(Math.PI / teeth);
@@ -28,7 +28,7 @@ test('cannelure de servo : centrée sur le bord rond d’un trou cliqué dans la
   await page.screenshot({ path: 'tests/output/e2e-cannelure-apercu.png' });
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
   await expectVolume(page, PLATE_VOLUME - (starArea(25, 8, 7) - disc(6)) * 2);
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('Cannelure servo 1');
+  await expect((await historyList(page))).toContainText('Cannelure servo 1');
 });
 
 test('cannelure de servo : MG90S sur un point d’esquisse, avec le trou de vis traversant', async ({ page }) => {

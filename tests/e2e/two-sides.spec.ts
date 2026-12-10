@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clickSketch, expectVolume, finishSketch, moveSketch, openApp, session, clickTool } from './helpers';
+import { clickSketch, expectVolume, finishSketch, moveSketch, openApp, session, clickTool, historyList } from './helpers';
 
 async function sketchOnXY(page: import('@playwright/test').Page) {
   await page.click('#tool-sketch');
@@ -47,5 +47,5 @@ test('deux côtés : extrusion 4 + 2 mm, puis poche de 1 mm d’un côté et tra
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
   // « Dans la matière » : contre la normale (vers le bas), 1 mm ; de l'autre côté, les 4 mm traversés.
   await expectVolume(page, 600 - Math.PI * 9 * 5);
-  await expect(page.getByRole('list', { name: /Étapes de construction/ }).getByText(/deux côtés/).first()).toBeVisible();
+  await expect((await historyList(page)).getByText(/deux côtés/).first()).toBeVisible();
 });

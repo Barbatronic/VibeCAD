@@ -14,8 +14,7 @@ import { openExport,
   PLATE_VOLUME,
   session,
   sketchToScreen,
-  WIDE_PLATE_VOLUME,
-} from './helpers';
+  WIDE_PLATE_VOLUME, historyList, showLeftTab } from './helpers';
 
 async function exportStep(page: Page, file: string): Promise<string> {
   const dialog = await openExport(page, 'STEP');
@@ -45,7 +44,7 @@ test('enregistrer dans le navigateur, recharger, puis modifier la première esqu
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu', { name: 'Fichier' })).toHaveCount(0);
   await expectVolume(page, PLATE_VOLUME);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(history.getByRole('listitem')).toHaveCount(4);
 
   await history.locator('.feature-main', { hasText: 'Esquisse 1' }).dblclick();
@@ -81,7 +80,7 @@ test('exporter en STEP, importer le fichier dans un nouveau projet et le retrouv
   await expect(dialog.getByText(/1 solide trouvé/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Importer' }).click();
   await expectVolume(page, PLATE_VOLUME, 1);
-  await expect(page.locator('.feature-main', { hasText: 'e2e-export' })).toBeVisible();
+  await expect((await historyList(page)).locator('.feature-main', { hasText: 'e2e-export' })).toBeVisible();
 
   // Le contenu importé est embarqué : il reste disponible après enregistrement et rechargement.
   await page.keyboard.press('Control+s');
@@ -98,6 +97,7 @@ test('deux pièces nommées, masquées et exportées séparément', async ({ pag
   await buildPlateViaUi(page);
 
   // Seconde pièce : un bloc 15 × 15 × 10 posé à côté de la plaque.
+  await showLeftTab(page, 'parts');
   await page.click('#part-add');
   await page.locator('.part-row', { hasText: 'Pièce 2' }).locator('.part-select').dblclick();
   await page.getByRole('textbox', { name: 'Nouveau nom de la pièce' }).fill('Cale');

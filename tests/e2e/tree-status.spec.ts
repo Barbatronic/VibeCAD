@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clickSketch, finishSketch, moveSketch, openApp, session, clickTool } from './helpers';
+import { clickSketch, finishSketch, moveSketch, openApp, session, clickTool, historyList } from './helpers';
 
 test('arbre : pastille orange tant que l’esquisse n’est pas entièrement contrainte', async ({ page }) => {
   await openApp(page);
@@ -11,7 +11,7 @@ test('arbre : pastille orange tant que l’esquisse n’est pas entièrement con
   await clickSketch(page, 10, 10);
   await clickSketch(page, 30, 20);
   await finishSketch(page);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   const dot = history.locator('.status-dot');
   await expect(dot).toHaveClass(/dot-free/);
   await expect(dot).toHaveAttribute('title', /degrés de liberté/);
@@ -64,6 +64,6 @@ test('arbre : pastille rouge sur une étape en erreur', async ({ page }) => {
     const ex = doc.makeExtrudeFeature(c.state.doc, part, part.features[0].id, 5);
     c.commit(doc.addFeature(c.state.doc, part.id, ex), 'test');
   });
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(history.locator('.status-dot.dot-error')).toHaveCount(1);
 });

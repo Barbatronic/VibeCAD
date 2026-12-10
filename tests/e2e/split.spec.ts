@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, worldToScreen, clickTool } from './helpers';
+import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, worldToScreen, clickTool, historyList } from './helpers';
 
 test('découpe : couper la plaque à mi-épaisseur, puis par une face, garder les deux morceaux', async ({ page }) => {
   await openApp(page);
@@ -17,7 +17,7 @@ test('découpe : couper la plaque à mi-épaisseur, puis par une face, garder le
   // Modifier : le plan devient parallèle à la face avant (cliquée), placé à mi-profondeur.
   await page.evaluate(() => (window as any).vibecad.controller.fitAll());
   await page.waitForTimeout(600);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Découpe 1' }).dblclick();
   await page.getByRole('group', { name: 'Plan de découpe' }).getByRole('button', { name: 'Face…' }).click();
   await expect(page.getByText('Sélectionnez une face plane')).toBeVisible();

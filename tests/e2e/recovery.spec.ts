@@ -9,8 +9,7 @@ import {
   openApp,
   PLATE_VOLUME,
   session,
-  worldToScreen,
-} from './helpers';
+  worldToScreen, historyList, showLeftTab } from './helpers';
 
 test('récupération du travail non enregistré après fermeture de la page', async ({ page }) => {
   await openApp(page);
@@ -55,6 +54,7 @@ test('une référence de face perdue se répare en choisissant un nouveau suppor
     const features = part.features.map((f: any) => (f.id === sketch2.id ? { ...f, params: { ...f.params, support } } : f));
     c.commit({ ...c.state.doc, parts: [{ ...part, features }] }, 'Référence perdue (test)');
   });
+  await showLeftTab(page, 'history');
   const issue = page.locator('.feature-issue.error');
   await expect(issue).toContainText('n’existe plus');
   await expect(page.getByText(/n’est plus à jour : corrigez l’étape « Esquisse 2 »/)).toBeVisible();
@@ -68,7 +68,7 @@ test('une référence de face perdue se répare en choisissant un nouveau suppor
   expect((await session(page))?.sketch.constraints.length).toBe(3);
   await finishSketch(page);
   // Sur le plan XY, la poche « traversante » (vers le bas) ne retire rien : on inverse son sens.
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(page.locator('.feature-issue.warning')).toContainText('ne retire aucune matière');
   await history.locator('.feature-main', { hasText: 'Poche 1' }).dblclick();
   await page.getByRole('button', { name: 'Symétrique' }).click();
@@ -83,7 +83,7 @@ test('une référence de face perdue se répare en choisissant un nouveau suppor
 test('changer le support d’une esquisse valide depuis l’historique : nouvelle face, dessin conservé ; Échap ne change rien', async ({ page }) => {
   await openApp(page);
   await buildPlateViaUi(page);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   const supportOf = () => appState(page, (s) => s.doc.parts[0].features[2].params.support);
   const before = await supportOf();
   expect(before).toMatchObject({ kind: 'face', ref: { role: 'end' } });

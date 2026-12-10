@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, worldToScreen, clickSketch, expectVolume, finishSketch, moveSketch, openApp, PLATE_VOLUME, session, clickTool } from './helpers';
+import { appState, buildPlateViaUi, worldToScreen, clickSketch, expectVolume, finishSketch, moveSketch, openApp, PLATE_VOLUME, session, clickTool, historyList } from './helpers';
 
 test('plan de construction : un plan au-dessus de la plaque sert de support à une esquisse, puis de miroir', async ({ page }) => {
   await openApp(page);
@@ -10,7 +10,7 @@ test('plan de construction : un plan au-dessus de la plaque sert de support à u
   await page.locator('#draft-offset').fill('20');
   await expect(page.locator('.vp-tag-datum', { hasText: 'Plan 1' })).toBeVisible();
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('plan XY, décalé de 20 mm');
+  await expect((await historyList(page))).toContainText('plan XY, décalé de 20 mm');
 
   // Esquisse sur ce plan : il est proposé avec les plans d'origine.
   await page.click('#tool-sketch');
@@ -54,7 +54,7 @@ test('axe de construction : le trou refait en cercle autour d’un axe vertical 
   await page.locator('#draft-pos-y').fill('15');
   await expect(page.locator('.vp-tag-datum', { hasText: 'Axe 1' })).toBeVisible();
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('selon Z, par (30 ; 15 ; 0 mm)');
+  await expect((await historyList(page))).toContainText('selon Z, par (30 ; 15 ; 0 mm)');
 
   await clickTool(page, 'tool-pattern');
   await page.getByRole('button', { name: 'En cercle' }).click();
@@ -99,7 +99,7 @@ test('plan par trois points (origine, puis deux bouts d’arête cliqués), puis
   await page.locator('#draft-along').fill('25');
   await expect(page.getByText('Aperçu à jour')).toBeVisible();
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('perpendiculaire à une arête, à 25 %');
+  await expect((await historyList(page))).toContainText('perpendiculaire à une arête, à 25 %');
   await expect.poll(async () => Math.abs((await datum())?.normal.x ?? 0)).toBeCloseTo(1, 4);
   const f = (await datum())!;
   expect(Math.abs(f.origin.x)).toBeCloseTo(15, 3);
@@ -120,7 +120,7 @@ test('axe et plan repris d’éléments d’esquisse : axe du trou, plan par un 
   await element.selectOption(circle!);
   await expect(page.getByText('Aperçu à jour')).toBeVisible();
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('repris d’une esquisse');
+  await expect((await historyList(page))).toContainText('repris d’une esquisse');
   await expect.poll(async () => Math.abs((await result()).axes.at(-1)?.dir.z ?? 0)).toBeCloseTo(1, 4);
   const axis = (await result()).axes.at(-1)!;
   expect(axis.point.z).toBeCloseTo(5, 3);
@@ -132,7 +132,7 @@ test('axe et plan repris d’éléments d’esquisse : axe du trou, plan par un 
   await expect(element.locator('option:checked')).toContainText('Segment');
   await expect(page.getByText('Aperçu à jour')).toBeVisible();
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('par une ligne d’esquisse');
+  await expect((await historyList(page))).toContainText('par une ligne d’esquisse');
   const frame = (await result()).planes.at(-1)!.frame;
   expect(Math.abs(frame.normal.z)).toBeCloseTo(0, 4);
 });

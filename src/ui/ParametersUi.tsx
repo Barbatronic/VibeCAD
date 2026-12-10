@@ -44,20 +44,23 @@ function CommitInput(props: { value: string; label: string; class: string; onCom
 /** Valeur tapée telle quelle : inutile de répéter le résultat en dessous. */
 const PLAIN_NUMBER = /^\s*-?\d+([.,]\d+)?\s*$/;
 
-export function ParametersSection() {
+export function ParametersSection(props: { tabbed?: boolean }) {
   const c = useController();
   const params = useAppState((s) => s.doc.parameters ?? []);
   // Repliée tant qu'il n'y a aucun paramètre : elle ne prend pas de place à qui ne s'en sert pas.
-  const [open, setOpen] = useState(params.length > 0);
+  const [openState, setOpen] = useState(params.length > 0);
+  const open = props.tabbed || openState;
   const { values, errors } = resolveParameters(params);
   return (
-    <section class="panel-section params-section" aria-labelledby="params-title">
+    <section class={`panel-section params-section${props.tabbed ? ' is-tab' : ''}`} aria-labelledby={props.tabbed ? 'left-tab-parameters' : 'params-title'}>
       <div class="panel-header">
-        <button type="button" class="section-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} />
-          <span id="params-title">Paramètres</span>
-          {params.length ? <span class="count">{params.length}</span> : null}
-        </button>
+        {props.tabbed ? null : (
+          <button type="button" class="section-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} />
+            <span id="params-title">Paramètres</span>
+            {params.length ? <span class="count">{params.length}</span> : null}
+          </button>
+        )}
         <span class="spacer" />
         <IconButton
           icon="plus"

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, clickTool } from './helpers';
+import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, clickTool, historyList } from './helpers';
 
 /** Plaque 60 × 30 × 5 percée d'un trou Ø 6, décalée de d (le trou suit en sens inverse). */
 const plate = (d: number) => (60 + 2 * d) * (30 + 2 * d) * (5 + 2 * d) - Math.PI * (3 - d) ** 2 * (5 + 2 * d);
@@ -15,9 +15,9 @@ test('épaissir : la plaque amincie de 0,2 mm pour du jeu, puis grossie de 1 mm 
   await expect(page.getByText('Aperçu à jour')).toBeVisible();
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
   await expectVolume(page, plate(-0.2));
-  await expect(page.getByRole('list', { name: /Étapes de construction/ }).getByText(/amincie de 0,2 mm/)).toBeVisible();
+  await expect((await historyList(page)).getByText(/amincie de 0,2 mm/)).toBeVisible();
 
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Épaisseur 1' }).dblclick();
   await page.getByRole('group', { name: 'Sens' }).getByRole('button', { name: 'Grossir' }).click();
   await page.locator('#draft-distance').fill('1');
