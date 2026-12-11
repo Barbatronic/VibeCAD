@@ -1593,10 +1593,17 @@ export class Viewport {
     return this.input;
   }
 
+  /** Image PNG (data URL) de la vue telle qu'affichée, caméra actuelle comprise. */
+  snapshotView(): string {
+    this.render();
+    return this.renderer.domElement.toDataURL('image/png');
+  }
+
   // Commandes de vue
 
-  setStandardView(view: StandardView): void {
-    this.rig.setStandardView(view, this.contentBounds());
+  /** `animate: false` pose la vue d'un coup (utile quand l'onglet n'affiche pas d'images). */
+  setStandardView(view: StandardView, animate = true): void {
+    this.rig.setStandardView(view, this.contentBounds(), animate);
   }
 
   fitAll(): void {
