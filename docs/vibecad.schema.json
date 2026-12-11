@@ -1730,8 +1730,7 @@
                     "cone",
                     "pyramid",
                     "prism",
-                    "wedge",
-                    "thread"
+                    "wedge"
                   ]
                 },
                 "position": {
@@ -1794,15 +1793,6 @@
                 "regular": {
                   "type": "boolean",
                   "description": "Pyramide régulière : toutes les arêtes égales, hauteur calculée, pointe en haut (3 à 5 côtés)."
-                },
-                "pitch": {
-                  "type": "number",
-                  "exclusiveMinimum": 0,
-                  "description": "Filetage : pas en mm, au plus le tiers du diamètre (absent : pas ISO gros du diamètre)."
-                },
-                "axis": {
-                  "enum": ["X", "Y", "Z"],
-                  "description": "Filetage : direction de l'axe, à partir du centre de la base (absent : Z)."
                 }
               }
             }
@@ -2257,6 +2247,74 @@
                 "length": {
                   "type": "number",
                   "exclusiveMinimum": 0
+                },
+                "axis": {
+                  "enum": [
+                    "X",
+                    "Y",
+                    "Z"
+                  ]
+                },
+                "position": {
+                  "type": "object",
+                  "required": [
+                    "x",
+                    "y",
+                    "z"
+                  ],
+                  "properties": {
+                    "x": {
+                      "type": "number"
+                    },
+                    "y": {
+                      "type": "number"
+                    },
+                    "z": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "operation": {
+                  "enum": [
+                    "add",
+                    "cut",
+                    "common"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "thread"
+            },
+            "params": {
+              "type": "object",
+              "description": "Filetage ISO (filet à 60°, bouts chanfreinés) : tige filetée de diamètre extérieur diameter sur length selon axis depuis position (centre de la base). Ajouté : vis ou tige filetée ; creusé (operation cut) : taraudage, prévoir 0,3 à 0,5 mm de plus que la vis à l'impression 3D.",
+              "required": [
+                "diameter",
+                "length",
+                "axis",
+                "position",
+                "operation"
+              ],
+              "properties": {
+                "diameter": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Diamètre extérieur (mm)."
+                },
+                "pitch": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Pas (mm), au plus le tiers du diamètre. Absent : pas ISO à gros filet du diamètre (M8 : 1,25), qui suit le diamètre."
+                },
+                "length": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "Longueur filetée (mm), au moins deux pas."
                 },
                 "axis": {
                   "enum": [

@@ -72,7 +72,7 @@ export interface LoftRequest {
  */
 export interface PrimitiveRequest {
   featureId: Id;
-  shape: 'box' | 'cylinder' | 'sphere' | 'torus' | 'cone' | 'pyramid' | 'prism' | 'wedge' | 'thread';
+  shape: 'box' | 'cylinder' | 'sphere' | 'torus' | 'cone' | 'pyramid' | 'prism' | 'wedge';
   position: Vec3;
   width: number;
   depth: number;
@@ -81,10 +81,24 @@ export interface PrimitiveRequest {
   thickness: number;
   topDiameter?: number;
   sides?: number;
-  /** Filetage : pas (mm) et direction de l'axe (Z par défaut). */
-  pitch?: number;
-  axis?: 'X' | 'Y' | 'Z';
 }
+
+/**
+ * Filetage : tige filetée ISO (filet à 60°) de diamètre extérieur `diameter`, au pas `pitch`, sur
+ * `length` le long de `axis` depuis `position` (centre de la base), bouts chanfreinés. Creusée, elle
+ * fait un taraudage.
+ */
+export interface ThreadRequest {
+  featureId: Id;
+  diameter: number;
+  pitch: number;
+  length: number;
+  axis: 'X' | 'Y' | 'Z';
+  position: Vec3;
+}
+
+/** Élément des faces d'un filetage (`side`) : maillées plus grossièrement à l'affichage. */
+export const THREAD_FACE = 'thread';
 
 export interface BoundingBox {
   min: Vec3;
@@ -155,6 +169,11 @@ export interface MeshData {
 export interface MeshOptions {
   linearDeflection: number;
   angularDeflection: number;
+  /**
+   * Faces de filetage (`THREAD_FACE`) : flèches propres, plus grossières que le reste à l'affichage
+   * (des centaines de tours d'hélice sinon). Absent : maillées comme les autres (export).
+   */
+  thread?: { linearDeflection: number; angularDeflection: number };
 }
 
 export interface StepExportItem {
@@ -290,6 +309,8 @@ export interface GeometryKernel {
    * (`x-`, `x+`, `y-`, `y+` pour la boîte, `wall` pour le cylindre, `surface` pour la sphère et le tore).
    */
   makePrimitive(request: PrimitiveRequest): KernelShape;
+  /** Filetage ; faces `start` (bout de départ), `end` et `side` + `THREAD_FACE` (filet, noyau, chanfreins). */
+  makeThread(request: ThreadRequest): KernelShape;
   /** Lissage ; faces `start` (premier contour), `end` (dernier) et `side` + élément du premier contour. */
   makeLoft(request: LoftRequest): KernelShape;
   /** Balayage ; faces `start`, `end` et `side` + élément du profil. */

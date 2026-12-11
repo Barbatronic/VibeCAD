@@ -17,6 +17,7 @@ import { shellDefinition } from './shell/definition';
 import { primitiveDefinition } from './primitive/definition';
 import { gearDefinition } from './gear/definition';
 import { beamDefinition } from './beam/definition';
+import { threadDefinition } from './thread/definition';
 import { moveDefinition } from './move/definition';
 import { holeDefinition } from './hole/definition';
 import { servoDefinition } from './servo/definition';
@@ -40,6 +41,7 @@ export const FEATURE_DEFINITIONS: FeatureDefinitions = {
   gear: gearDefinition,
   servo: servoDefinition,
   beam: beamDefinition,
+  thread: threadDefinition,
   move: moveDefinition,
   hole: holeDefinition,
   plane: planeDefinition,

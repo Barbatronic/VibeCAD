@@ -45,7 +45,9 @@ export function meshOptionsFor(bbox: BoundingBox | null, quality: typeof DISPLAY
   const raw = diag * quality.relativeDeflection;
   // Arrondi pour stabiliser les clés de cache malgré de petites variations de taille.
   const linear = Number(Math.min(quality.maxDeflection, Math.max(quality.minDeflection, raw)).toPrecision(2));
-  return { linearDeflection: linear, angularDeflection: quality.angularDeflection };
+  if (!('thread' in quality)) return { linearDeflection: linear, angularDeflection: quality.angularDeflection };
+  const thread = { linearDeflection: Number((linear * quality.thread.linearFactor).toPrecision(2)), angularDeflection: quality.thread.angularDeflection };
+  return { linearDeflection: linear, angularDeflection: quality.angularDeflection, thread };
 }
 
 export class GeometryService {

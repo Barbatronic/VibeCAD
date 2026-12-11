@@ -151,7 +151,7 @@ export class RecomputeEngine {
   /** Maillage d'affichage du solide d'une pièce, mis en cache par clé d'étape et qualité. */
   meshOf(evaluation: PartEvaluation, options: MeshOptions): MeshData | null {
     if (!evaluation.shape || !evaluation.shapeKey) return null;
-    return this.meshFor(`${evaluation.shapeKey}|${options.linearDeflection}|${options.angularDeflection}`, evaluation.shape, options);
+    return this.meshFor(this.meshCacheKey(evaluation, options)!, evaluation.shape, options);
   }
 
   meshFor(cacheKey: string, shape: KernelShape, options: MeshOptions): MeshData {
@@ -241,7 +241,7 @@ export class RecomputeEngine {
 
   /** Clé du maillage d'affichage dans le cache du moteur (voir `meshOf`). */
   meshCacheKey(evaluation: PartEvaluation, options: MeshOptions): string | null {
-    return evaluation.shapeKey ? `${evaluation.shapeKey}|${options.linearDeflection}|${options.angularDeflection}` : null;
+    return evaluation.shapeKey ? `${evaluation.shapeKey}|${options.linearDeflection}|${options.angularDeflection}${options.thread ? `|${options.thread.linearDeflection}|${options.thread.angularDeflection}` : ''}` : null;
   }
 
   /** Pièce reprise d'un instantané, si son historique n'est pas déjà calculé en mémoire. */

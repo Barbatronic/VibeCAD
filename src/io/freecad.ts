@@ -103,7 +103,7 @@ function nativeFeature(f: Feature, inBody: ReadonlySet<Id>): boolean {
       return f.params.operation !== 'common' && f.params.axis.kind !== 'axis' && !(f.params.startAngle ?? 0);
     case 'primitive':
       // Pas d'équivalent PartDesign simple pour la pyramide et la rampe : reprises comme formes figées.
-      return f.params.operation !== 'common' && f.params.shape !== 'pyramid' && f.params.shape !== 'wedge' && f.params.shape !== 'thread';
+      return f.params.operation !== 'common' && f.params.shape !== 'pyramid' && f.params.shape !== 'wedge';
     case 'fillet':
     case 'chamfer':
     case 'hole':

@@ -45,6 +45,8 @@ import {
   type LoftRequest,
   type SweepRequest,
   type PrimitiveRequest,
+  type ThreadRequest,
+  THREAD_FACE,
   type PrismRequest,
   type RevolveRequest,
   type ShapeAnalysis,
@@ -122,6 +124,166 @@ function isWasmException(err: unknown): boolean {
 
 /** Nombre d'intervalles le long d'une arête courbe lue pour être reprise en spline. */
 const EDGE_SAMPLES = 64;
+
+/** Triangles de faces tels que les rend l'extracteur de maillage. */
+interface FaceMesh {
+  positions: Float32Array;
+  normals: Float32Array;
+  indices: Uint32Array;
+  /** Par face : début (en indices), nombre d'indices, empreinte. */
+  groups: Int32Array;
+}
+
+/** Sommets du bord libre d'un maillage ouvert (arêtes de triangle qui n'appartiennent qu'à un triangle). */
+function openBoundary(mesh: FaceMesh): { vertices: number[]; segments: [number, number][] } {
+  // Sommets confondus (une arête partagée par deux faces y a ses points en double) fusionnés.
+  const ids = new Map<string, number>();
+  const first: number[] = [];
+  const weld = new Uint32Array(mesh.positions.length / 3);
+  for (let v = 0; v < weld.length; v++) {
+    const key = `${Math.round(mesh.positions[v * 3]! * 1e5)},${Math.round(mesh.positions[v * 3 + 1]! * 1e5)},${Math.round(mesh.positions[v * 3 + 2]! * 1e5)}`;
+    let id = ids.get(key);
+    if (id === undefined) {
+      id = first.length;
+      ids.set(key, id);
+      first.push(v);
+    }
+    weld[v] = id;
+  }
+  const uses = new Map<number, number>();
+  const n = first.length;
+  for (let t = 0; t < mesh.indices.length; t += 3) {
+    for (let e = 0; e < 3; e++) {
+      const a = weld[mesh.indices[t + e]!]!;
+      const b = weld[mesh.indices[t + ((e + 1) % 3)]!]!;
+      const key = Math.min(a, b) * n + Math.max(a, b);
+      uses.set(key, (uses.get(key) ?? 0) + 1);
+    }
+  }
+  const segments: [number, number][] = [];
+  const onBoundary = new Set<number>();
+  for (const [key, count] of uses) {
+    if (count !== 1) continue;
+    const a = Math.floor(key / n);
+    const b = key % n;
+    segments.push([first[a]!, first[b]!]);
+    onBoundary.add(a).add(b);
+  }
+  // Tous les doublons d'un sommet du bord (chaque face qui le touche a le sien).
+  const vertices: number[] = [];
+  for (let v = 0; v < weld.length; v++) if (onBoundary.has(weld[v]!)) vertices.push(v);
+  return { vertices, segments };
+}
+
+/** Grille de recherche : cases cubiques de côté `size`, chacune listant ses éléments. */
+class Grid<T> {
+  private readonly cells = new Map<string, T[]>();
+  constructor(private readonly size: number) {}
+  private cell(x: number, y: number, z: number): string {
+    return `${Math.floor(x / this.size)},${Math.floor(y / this.size)},${Math.floor(z / this.size)}`;
+  }
+  /** Range l'élément dans toutes les cases que touche la boîte [min, max]. */
+  add(item: T, min: Vec3, max: Vec3): void {
+    const s = this.size;
+    for (let x = Math.floor(min.x / s); x <= Math.floor(max.x / s); x++)
+      for (let y = Math.floor(min.y / s); y <= Math.floor(max.y / s); y++)
+        for (let z = Math.floor(min.z / s); z <= Math.floor(max.z / s); z++) {
+          const key = `${x},${y},${z}`;
+          const list = this.cells.get(key);
+          if (list) list.push(item);
+          else this.cells.set(key, [item]);
+        }
+  }
+  /** Éléments des cases voisines d'un point (à moins d'une case de distance). */
+  near(p: Vec3): T[] {
+    const out: T[] = [];
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dz = -1; dz <= 1; dz++) {
+          const list = this.cells.get(this.cell(p.x + dx * this.size, p.y + dy * this.size, p.z + dz * this.size));
+          if (list) out.push(...list);
+        }
+    return out;
+  }
+}
+
+/**
+ * Referme la couture entre un maillage fin et un maillage grossier de faces voisines : leurs
+ * arêtes communes, découpées différemment, laisseraient une fente. Chaque sommet grossier du bord
+ * reprend le sommet fin le plus proche, puis les autres sommets fins du bord se posent sur le bord
+ * grossier. `reach` : écart maximal entre les deux découpages.
+ */
+function closeSeam(fine: FaceMesh, coarse: FaceMesh, reach: number): void {
+  const f = openBoundary(fine);
+  const c = openBoundary(coarse);
+  if (f.vertices.length === 0 || c.segments.length === 0) return;
+  const fp = fine.positions;
+  const cp = coarse.positions;
+  const at = (p: Float32Array, v: number): Vec3 => ({ x: p[v * 3]!, y: p[v * 3 + 1]!, z: p[v * 3 + 2]! });
+  const key = (q: Vec3) => `${Math.round(q.x * 1e5)},${Math.round(q.y * 1e5)},${Math.round(q.z * 1e5)}`;
+  // Sommets fins du bord regroupés par position (chaque face qui touche un point a son doublon).
+  const fineAt = new Map<string, { p: Vec3; copies: number[] }>();
+  for (const v of f.vertices) {
+    const p = at(fp, v);
+    const k = key(p);
+    const entry = fineAt.get(k);
+    if (entry) entry.copies.push(v);
+    else fineAt.set(k, { p, copies: [v] });
+  }
+  const move = (entry: { p: Vec3; copies: number[] }, q: Vec3) => {
+    entry.p = q;
+    for (const v of entry.copies) {
+      fp[v * 3] = q.x;
+      fp[v * 3 + 1] = q.y;
+      fp[v * 3 + 2] = q.z;
+    }
+  };
+  const fineGrid = new Grid<{ p: Vec3; copies: number[] }>(reach);
+  for (const entry of fineAt.values()) fineGrid.add(entry, entry.p, entry.p);
+  // Coins : chaque sommet grossier du bord attire le sommet fin le plus proche.
+  const pinned = new Set<{ p: Vec3; copies: number[] }>();
+  const corners = new Map<string, Vec3>();
+  for (const v of c.vertices) corners.set(key(at(cp, v)), at(cp, v));
+  for (const q of corners.values()) {
+    let best: { p: Vec3; copies: number[] } | null = null;
+    let bestD = reach;
+    for (const entry of fineGrid.near(q)) {
+      const d = length3(sub3(entry.p, q));
+      if (!pinned.has(entry) && d < bestD) {
+        bestD = d;
+        best = entry;
+      }
+    }
+    if (best) {
+      move(best, q);
+      pinned.add(best);
+    }
+  }
+  // Les autres sommets fins du bord : sur le segment grossier le plus proche.
+  const segments = new Grid<[Vec3, Vec3]>(reach);
+  for (const [a, b] of c.segments) {
+    const pa = at(cp, a);
+    const pb = at(cp, b);
+    segments.add([pa, pb], { x: Math.min(pa.x, pb.x), y: Math.min(pa.y, pb.y), z: Math.min(pa.z, pb.z) }, { x: Math.max(pa.x, pb.x), y: Math.max(pa.y, pb.y), z: Math.max(pa.z, pb.z) });
+  }
+  for (const entry of fineAt.values()) {
+    if (pinned.has(entry)) continue;
+    let best: Vec3 | null = null;
+    let bestD = reach;
+    for (const [pa, pb] of segments.near(entry.p)) {
+      const ab = sub3(pb, pa);
+      const len2 = dot3(ab, ab);
+      const t = len2 > 0 ? Math.min(1, Math.max(0, dot3(sub3(entry.p, pa), ab) / len2)) : 0;
+      const q = add3(pa, scale3(ab, t));
+      const d = length3(sub3(entry.p, q));
+      if (d < bestD) {
+        bestD = d;
+        best = q;
+      }
+    }
+    if (best) move(entry, best);
+  }
+}
 
 export class OcctKernel implements GeometryKernel {
   private fileCounter = 0;
@@ -390,8 +552,6 @@ export class OcctKernel implements GeometryKernel {
         ? [r.width, r.depth, r.height]
         : r.shape === 'cylinder' || r.shape === 'cone' || r.shape === 'pyramid' || r.shape === 'prism'
           ? [r.diameter, r.height]
-          : r.shape === 'thread'
-            ? [r.diameter, r.height, r.pitch ?? 0]
           : r.shape === 'sphere'
             ? [r.diameter]
             : [r.diameter, r.thickness];
@@ -399,8 +559,7 @@ export class OcctKernel implements GeometryKernel {
     if (r.shape === 'torus' && r.thickness >= r.diameter) throw new KernelError('L’épaisseur de l’anneau doit être plus petite que son diamètre.');
     if ((r.shape === 'cone' || r.shape === 'pyramid') && !(top >= 0)) throw new KernelError('Le diamètre du haut ne peut pas être négatif.');
     if ((r.shape === 'pyramid' || r.shape === 'prism') && !(sides >= 3 && sides <= 24)) throw new KernelError('Le nombre de côtés doit être compris entre 3 et 24.');
-    if (r.shape === 'thread' && !(r.pitch! <= r.diameter / 3)) throw new KernelError('Le pas du filetage doit être au plus le tiers du diamètre.');
-    return this.guard(r.shape === 'thread' ? 'filetage' : 'forme', () =>
+    return this.guard('forme', () =>
       withScope((scope) => {
         // Polygone fermé (contour) passant par ces points.
         const polygon = (pts: Vec3[]) => {
@@ -443,7 +602,6 @@ export class OcctKernel implements GeometryKernel {
         else if (r.shape === 'cone') built = loft(circle(r.diameter, 0), top > 0 ? circle(top, r.height) : null, { x: 0, y: 0, z: r.height });
         else if (r.shape === 'pyramid') built = loft(regular(r.diameter, 0), top > 0 ? regular(top, r.height) : null, { x: 0, y: 0, z: r.height });
         else if (r.shape === 'prism') built = loft(regular(r.diameter, 0), regular(r.diameter, r.height), { x: 0, y: 0, z: 0 });
-        else if (r.shape === 'thread') built = this.buildThread(scope, r.diameter, r.pitch!, r.height);
         else {
           // Rampe : triangle rectangle dans le plan XZ (haut en X = 0), poussé le long de Y.
           const tri = polygon([{ x: 0, y: 0, z: 0 }, { x: r.width, y: 0, z: 0 }, { x: 0, y: 0, z: r.height }]);
@@ -455,23 +613,13 @@ export class OcctKernel implements GeometryKernel {
         }
         const trsf = scope.track(new oc.gp_Trsf());
         trsf.SetTranslation(this.vec(scope, r.position));
-        // Filetage selon X ou Y : l'axe Z tourné vers X (autour de Y) ou vers Y (autour de X), puis déplacé.
-        if (r.shape === 'thread' && (r.axis === 'X' || r.axis === 'Y')) {
-          const rot = scope.track(new oc.gp_Trsf());
-          const o = this.pnt(scope, { x: 0, y: 0, z: 0 });
-          if (r.axis === 'X') rot.SetRotation(scope.track(new oc.gp_Ax1(o, this.dir(scope, { x: 0, y: 1, z: 0 }))), Math.PI / 2);
-          else rot.SetRotation(scope.track(new oc.gp_Ax1(o, this.dir(scope, { x: 1, y: 0, z: 0 }))), -Math.PI / 2);
-          trsf.Multiply(rot);
-        }
         const moved = scope.track(new oc.BRepBuilderAPI_Transform(built, trsf, true, false));
         const shape = moved.Shape();
         const faces = this.taggedFaces(shape);
-        const ax = r.shape === 'thread' && r.axis === 'X' ? 'x' : r.shape === 'thread' && r.axis === 'Y' ? 'y' : 'z';
         for (const f of faces) {
           const info = this.surfaceInfo(scope, f.face);
           let tag: FaceTag;
-          if (r.shape === 'thread') tag = info.plane && Math.abs(info.plane.normal[ax]) > 0.99 ? { featureId: r.featureId, role: info.plane.normal[ax] < 0 ? 'start' : 'end' } : { featureId: r.featureId, role: 'side', entityId: 'thread' };
-          else if (info.plane && Math.abs(info.plane.normal.z) > 0.99) tag = { featureId: r.featureId, role: info.plane.normal.z < 0 ? 'start' : 'end' };
+          if (info.plane && Math.abs(info.plane.normal.z) > 0.99) tag = { featureId: r.featureId, role: info.plane.normal.z < 0 ? 'start' : 'end' };
           else if (info.plane && (r.shape === 'pyramid' || r.shape === 'prism')) {
             // Pan d'un polygone : numéroté d'après sa direction (le premier face à −Y).
             const n = info.plane.normal;
@@ -482,6 +630,37 @@ export class OcctKernel implements GeometryKernel {
             const n = info.plane.normal;
             tag = { featureId: r.featureId, role: 'side', entityId: Math.abs(n.x) > Math.abs(n.y) ? (n.x < 0 ? 'x-' : 'x+') : n.y < 0 ? 'y-' : 'y+' };
           } else tag = { featureId: r.featureId, role: 'side', entityId: r.shape === 'cylinder' || r.shape === 'cone' ? 'wall' : 'surface' };
+          addTags(f.tags, [tag]);
+        }
+        return new OcctShape(shape, faces);
+      }),
+    );
+  }
+
+  makeThread(r: ThreadRequest): KernelShape {
+    const oc = this.oc;
+    if (!(r.diameter > 0) || !(r.length > 0) || !(r.pitch > 0)) throw new KernelError('Les dimensions du filetage doivent être positives.');
+    if (!(r.pitch <= r.diameter / 3)) throw new KernelError('Le pas du filetage doit être au plus le tiers du diamètre.');
+    return this.guard('filetage', () =>
+      withScope((scope) => {
+        const built = this.buildThread(scope, r.diameter, r.pitch, r.length);
+        const trsf = scope.track(new oc.gp_Trsf());
+        trsf.SetTranslation(this.vec(scope, r.position));
+        // Selon X ou Y : l'axe Z tourné vers X (autour de Y) ou vers Y (autour de X), puis déplacé.
+        if (r.axis === 'X' || r.axis === 'Y') {
+          const rot = scope.track(new oc.gp_Trsf());
+          const o = this.pnt(scope, { x: 0, y: 0, z: 0 });
+          if (r.axis === 'X') rot.SetRotation(scope.track(new oc.gp_Ax1(o, this.dir(scope, { x: 0, y: 1, z: 0 }))), Math.PI / 2);
+          else rot.SetRotation(scope.track(new oc.gp_Ax1(o, this.dir(scope, { x: 1, y: 0, z: 0 }))), -Math.PI / 2);
+          trsf.Multiply(rot);
+        }
+        const moved = scope.track(new oc.BRepBuilderAPI_Transform(built, trsf, true, false));
+        const shape = moved.Shape();
+        const faces = this.taggedFaces(shape);
+        const ax = r.axis === 'X' ? 'x' : r.axis === 'Y' ? 'y' : 'z';
+        for (const f of faces) {
+          const info = this.surfaceInfo(scope, f.face);
+          const tag: FaceTag = info.plane && Math.abs(info.plane.normal[ax]) > 0.99 ? { featureId: r.featureId, role: info.plane.normal[ax] < 0 ? 'start' : 'end' } : { featureId: r.featureId, role: 'side', entityId: THREAD_FACE };
           addTags(f.tags, [tag]);
         }
         return new OcctShape(shape, faces);
@@ -1580,20 +1759,7 @@ export class OcctKernel implements GeometryKernel {
     const oc = this.oc;
     return this.guard('maillage', () =>
       withScope((scope) => {
-        const raw = scope.track(oc.ReplicadMeshExtractor.extract(src.shape, options.linearDeflection, options.angularDeflection, false));
-        const vPtr = raw.getVerticesPtr();
-        const vSize = raw.getVerticesSize();
-        const nPtr = raw.getNormalsPtr();
-        const nSize = raw.getNormalsSize();
-        const tPtr = raw.getTrianglesPtr();
-        const tSize = raw.getTrianglesSize();
-        const gPtr = raw.getFaceGroupsPtr();
-        const gSize = raw.getFaceGroupsSize();
-        const buffer = oc.wasmMemory.buffer;
-        const positions = new Float32Array(buffer, vPtr >>> 0, vSize).slice();
-        const normals = new Float32Array(buffer, nPtr >>> 0, nSize).slice();
-        const indices = new Uint32Array(buffer, tPtr >>> 0, tSize).slice();
-        const groups = new Int32Array(buffer, gPtr >>> 0, gSize).slice();
+        const { positions, normals, indices, groups } = this.meshFaces(scope, src, options);
 
         const faces: FaceMeshInfo[] = [];
         /** Rang de chaque face source (src.faces) dans le tableau `faces` du maillage. */
@@ -1663,6 +1829,61 @@ export class OcctKernel implements GeometryKernel {
         return { positions, normals, indices, faces, edgePositions, edges };
       }),
     );
+  }
+
+  /**
+   * Triangles des faces, groupés par face (début, nombre d'indices, empreinte). Avec
+   * `options.thread`, les faces de filetage sont maillées à part, plus grossièrement ; la couture
+   * avec les autres faces est ensuite refermée (`closeSeam`).
+   */
+  private meshFaces(scope: Scope, src: OcctShape, options: MeshOptions) {
+    const oc = this.oc;
+    const extract = (shape: TopoDS_Shape, linear: number, angular: number): FaceMesh => {
+      const raw = scope.track(oc.ReplicadMeshExtractor.extract(shape, linear, angular, false));
+      const buffer = oc.wasmMemory.buffer;
+      return {
+        positions: new Float32Array(buffer, raw.getVerticesPtr() >>> 0, raw.getVerticesSize()).slice(),
+        normals: new Float32Array(buffer, raw.getNormalsPtr() >>> 0, raw.getNormalsSize()).slice(),
+        indices: new Uint32Array(buffer, raw.getTrianglesPtr() >>> 0, raw.getTrianglesSize()).slice(),
+        groups: new Int32Array(buffer, raw.getFaceGroupsPtr() >>> 0, raw.getFaceGroupsSize()).slice(),
+      };
+    };
+    const isThread = (f: TaggedFace) => f.tags.some((t) => t.role === 'side' && t.entityId === THREAD_FACE);
+    const coarse = options.thread;
+    if (!coarse || !src.faces.some(isThread)) return extract(src.shape, options.linearDeflection, options.angularDeflection);
+    const builder = scope.track(new oc.TopoDS_Builder());
+    const group = (faces: TaggedFace[]) => {
+      const compound = scope.track(new oc.TopoDS_Compound());
+      builder.MakeCompound(compound);
+      for (const f of faces) builder.Add(compound, f.face);
+      return compound;
+    };
+    const others = src.faces.filter((f) => !isThread(f));
+    const thread = extract(group(src.faces.filter(isThread)), coarse.linearDeflection, coarse.angularDeflection);
+    if (others.length === 0) return thread;
+    const rest = extract(group(others), options.linearDeflection, options.angularDeflection);
+    closeSeam(rest, thread, 4 * coarse.linearDeflection);
+    // Assemblage : sommets décalés, débuts de groupe décalés du nombre d'indices déjà posés.
+    const parts = [rest, thread];
+    const total = (k: keyof FaceMesh) => parts.reduce((n, x) => n + x[k].length, 0);
+    const out: FaceMesh = { positions: new Float32Array(total('positions')), normals: new Float32Array(total('normals')), indices: new Uint32Array(total('indices')), groups: new Int32Array(total('groups')) };
+    let v = 0;
+    let i = 0;
+    let g = 0;
+    for (const x of parts) {
+      out.positions.set(x.positions, v * 3);
+      out.normals.set(x.normals, v * 3);
+      for (let k = 0; k < x.indices.length; k++) out.indices[i + k] = x.indices[k]! + v;
+      for (let k = 0; k < x.groups.length; k += 3) {
+        out.groups[g + k] = x.groups[k]! + i;
+        out.groups[g + k + 1] = x.groups[k + 1]!;
+        out.groups[g + k + 2] = x.groups[k + 2]!;
+      }
+      v += x.positions.length / 3;
+      i += x.indices.length;
+      g += x.groups.length;
+    }
+    return out;
   }
 
   private edgeInfo(scope: Scope, edge: TopoDS_Edge, lines: Float32Array, start: number, count: number): Partial<EdgeMeshInfo> {

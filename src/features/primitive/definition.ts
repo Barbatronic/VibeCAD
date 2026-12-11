@@ -12,7 +12,6 @@ export const PRIMITIVE_LABELS: Record<PrimitiveShape, string> = {
   pyramid: 'Pyramide',
   prism: 'Prisme',
   wedge: 'Rampe',
-  thread: 'Filetage',
 };
 
 export const PRIMITIVE_EXPLANATIONS: Record<PrimitiveShape, string> = {
@@ -24,10 +23,9 @@ export const PRIMITIVE_EXPLANATIONS: Record<PrimitiveShape, string> = {
   pyramid: 'Nombre de côtés, diamètre de la base, du haut (0 : pointe) et hauteur',
   prism: 'Nombre de côtés, diamètre et hauteur (hexagone, octogone…)',
   wedge: 'Longueur de la pente, largeur et hauteur',
-  thread: 'Vis ou tige filetée (ajoutée), taraudage (creusé) : diamètre, pas et longueur',
 };
 
-export type PrimitiveField = 'width' | 'depth' | 'height' | 'diameter' | 'topDiameter' | 'thickness' | 'pitch';
+export type PrimitiveField = 'width' | 'depth' | 'height' | 'diameter' | 'topDiameter' | 'thickness';
 
 /** Dimensions utiles de chaque forme (les autres sont ignorées). */
 export const PRIMITIVE_FIELDS: Record<PrimitiveShape, PrimitiveField[]> = {
@@ -39,7 +37,6 @@ export const PRIMITIVE_FIELDS: Record<PrimitiveShape, PrimitiveField[]> = {
   pyramid: ['diameter', 'topDiameter', 'height'],
   prism: ['diameter', 'height'],
   wedge: ['width', 'depth', 'height'],
-  thread: ['diameter', 'pitch', 'height'],
 };
 
 /** Formes à base polygonale (nombre de côtés réglable). */
@@ -52,7 +49,6 @@ export const PRIMITIVE_FIELD_LABELS: Record<PrimitiveField, string> = {
   diameter: 'Diamètre',
   topDiameter: 'Diamètre du haut',
   thickness: 'Épaisseur du tube',
-  pitch: 'Pas',
 };
 
 /** Libellé d'une dimension selon la forme (pyramide, prisme : diamètre du cercle passant par les sommets). */
@@ -60,8 +56,6 @@ export function primitiveFieldLabel(shape: PrimitiveShape, field: PrimitiveField
   if (field === 'diameter' && (shape === 'cone' || shape === 'pyramid')) return 'Diamètre du bas';
   if (field === 'diameter' && shape === 'prism') return 'Diamètre (sur les sommets)';
   if (field === 'width' && shape === 'wedge') return 'Longueur de la pente (X)';
-  if (shape === 'thread' && field === 'diameter') return 'Diamètre extérieur';
-  if (shape === 'thread' && field === 'height') return 'Longueur';
   return PRIMITIVE_FIELD_LABELS[field];
 }
 
@@ -76,22 +70,8 @@ export function regularPyramidHeight(sides: number, diameter: number): number | 
   return sides >= 3 && sides <= 5 && h2 > 0 ? Math.sqrt(h2) : null;
 }
 
-/** Pas ISO à gros filet (M3 : 0,5 … M24 : 3), celui de la taille juste inférieure au diamètre. */
-const ISO_COARSE: readonly (readonly [number, number])[] = [[1, 0.25], [2, 0.4], [3, 0.5], [4, 0.7], [5, 0.8], [6, 1], [8, 1.25], [10, 1.5], [12, 1.75], [16, 2], [20, 2.5], [24, 3], [30, 3.5], [36, 4], [42, 4.5], [48, 5]];
-export function isoCoarsePitch(diameter: number): number {
-  let pitch = ISO_COARSE[0]![1];
-  for (const [d, p] of ISO_COARSE) if (diameter >= d - 1e-9) pitch = p;
-  return pitch;
-}
-
-/** Pas d'un filetage (donné, ou ISO gros d'après le diamètre). */
-export function threadPitch(p: Pick<PrimitiveFeature['params'], 'pitch' | 'diameter'>): number {
-  return p.pitch ?? isoCoarsePitch(p.diameter);
-}
-
-/** Dimensions réellement construites : pyramide régulière, hauteur calculée et pointe ; pas du filetage. */
+/** Dimensions réellement construites : pyramide régulière, hauteur calculée et pointe. */
 export function effectivePrimitive<P extends PrimitiveFeature['params']>(p: P): P {
-  if (p.shape === 'thread') return p.pitch === undefined ? { ...p, pitch: threadPitch(p) } : p;
   if (p.shape !== 'pyramid' || !p.regular) return p;
   const h = regularPyramidHeight(primitiveSides(p), p.diameter);
   return h === null ? p : { ...p, height: Math.round(h * 1e6) / 1e6, topDiameter: 0 };
@@ -105,7 +85,7 @@ export function primitiveSides(p: Pick<PrimitiveFeature['params'], 'shape' | 'si
 export function primitiveIssues(p: PrimitiveFeature['params']): ParamIssue[] {
   const issues: ParamIssue[] = [];
   for (const field of PRIMITIVE_FIELDS[p.shape]) {
-    const v = field === 'topDiameter' ? (p.topDiameter ?? 0) : field === 'pitch' ? threadPitch(p) : p[field];
+    const v = field === 'topDiameter' ? (p.topDiameter ?? 0) : p[field];
     const label = primitiveFieldLabel(p.shape, field);
     // Le haut d'un cône ou d'une pyramide peut être nul (pointe).
     if (field === 'topDiameter' ? !Number.isFinite(v) || v < 0 : !Number.isFinite(v) || v <= 0) issues.push({ field, message: field === 'topDiameter' ? `${label} ne peut pas être négatif (0 : pointe).` : `${label} doit être supérieur(e) à 0 mm.` });
@@ -116,8 +96,6 @@ export function primitiveIssues(p: PrimitiveFeature['params']): ParamIssue[] {
     if (!Number.isInteger(n) || n < 3 || n > 24) issues.push({ field: 'sides', message: 'Le nombre de côtés doit être un entier de 3 à 24.' });
     else if (p.shape === 'pyramid' && p.regular && n > 5) issues.push({ field: 'sides', message: 'Une pyramide régulière a au plus 5 côtés : à partir de 6, des arêtes toutes égales la rendraient plate.' });
   }
-  if (p.shape === 'thread' && issues.length === 0 && threadPitch(p) > p.diameter / 3) issues.push({ field: 'pitch', message: 'Le pas doit être au plus le tiers du diamètre (sinon le filet mange tout le noyau).' });
-  if (p.shape === 'thread' && issues.length === 0 && p.height < 2 * threadPitch(p)) issues.push({ field: 'height', message: 'La longueur doit faire au moins deux pas.' });
   if (p.shape === 'torus' && p.thickness >= p.diameter) issues.push({ field: 'thickness', message: 'L’épaisseur du tube doit être plus petite que le diamètre de l’anneau.' });
   return issues;
 }
@@ -126,7 +104,7 @@ export const primitiveDefinition: FeatureDefinition<PrimitiveFeature> = {
   type: 'primitive',
   label: 'Forme',
   namePrefix: 'Forme',
-  explanation: 'Forme toute faite : boîte, cylindre, boule, anneau, cône, pyramide, prisme, rampe ou filetage (vis, taraudage), à ajouter à la pièce ou à creuser dedans.',
+  explanation: 'Forme toute faite : boîte, cylindre, boule, anneau, cône, pyramide, prisme ou rampe, à ajouter à la pièce ou à creuser dedans.',
   icon: 'primitive',
   affectsSolid: true,
   dependencies: () => [],
@@ -146,10 +124,8 @@ export const primitiveDefinition: FeatureDefinition<PrimitiveFeature> = {
               ? `${p.shape === 'pyramid' ? `${p.regular ? 'régulière, ' : ''}${primitiveSides(p)} côtés, ` : ''}Ø ${n(p.diameter)}${top > 0 ? ` → ${n(top)}` : ''} × ${formatLength(p.height)}`
               : p.shape === 'prism'
                 ? `${primitiveSides(p)} côtés, Ø ${n(p.diameter)} × ${formatLength(p.height)}`
-                : p.shape === 'thread'
-                  ? `Ø ${n(p.diameter)} au pas de ${n(threadPitch(p))} × ${formatLength(p.height)}${p.axis && p.axis !== 'Z' ? ` selon ${p.axis}` : ''}`
                 : `Ø ${n(p.diameter)}, tube ${formatLength(p.thickness)}`;
-    return `${PRIMITIVE_LABELS[p.shape]} ${dims}${p.operation === 'cut' ? (p.shape === 'thread' ? ' (taraudage)' : ' (creusée)') : ''}`;
+    return `${PRIMITIVE_LABELS[p.shape]} ${dims}${p.operation === 'cut' ? ' (creusée)' : ''}`;
   },
   tool: {
     input: 'part',
@@ -167,7 +143,6 @@ export const primitiveDefinition: FeatureDefinition<PrimitiveFeature> = {
         thickness: t(p.thickness),
         topDiameter: t(p.topDiameter ?? 0),
         sides: String(primitiveSides(p)),
-        pitch: t(threadPitch(p)),
         x: t(p.position.x),
         y: t(p.position.y),
         z: t(p.position.z),
