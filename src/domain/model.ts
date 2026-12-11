@@ -555,7 +555,7 @@ export interface PartComponent {
   editable?: boolean;
 }
 
-export type Feature = SketchFeature | ExtrudeFeature | PocketFeature | EngraveFeature | RevolveFeature | ImportedSolidFeature | FilletFeature | ChamferFeature | PatternFeature | MirrorFeature | PrimitiveFeature | ShellFeature | LoftFeature | SweepFeature | SplitFeature | DraftFeature | ThickenFeature | GearFeature | BeamFeature | MoveFeature | HoleFeature | ServoFeature | PlaneFeature | AxisFeature | SheetFeature | FlangeFeature | FoldFeature | ImageFeature;
+export type Feature = SketchFeature | ExtrudeFeature | PocketFeature | EngraveFeature | RevolveFeature | ImportedSolidFeature | FilletFeature | ChamferFeature | PatternFeature | MirrorFeature | PrimitiveFeature | ShellFeature | LoftFeature | SweepFeature | SplitFeature | DraftFeature | ThickenFeature | GearFeature | BeamFeature | ThreadFeature | MoveFeature | HoleFeature | ServoFeature | PlaneFeature | AxisFeature | SheetFeature | FlangeFeature | FoldFeature | ImageFeature;
 export type FeatureType = Feature['type'];
 
 interface FeatureBase<T extends string, P> {
@@ -1349,6 +1349,23 @@ export interface BeamParams {
 }
 
 export type BeamFeature = FeatureBase<'beam', BeamParams>;
+
+/**
+ * Filetage : tige filetée ISO (filet à 60°, bouts chanfreinés) de diamètre extérieur `diameter`, sur
+ * `length` le long de `axis` depuis `position` (centre de la base). Ajoutée : vis ou tige filetée ;
+ * creusée : taraudage (prévoir 0,3 à 0,5 mm de plus que la vis à l'impression 3D).
+ */
+export interface ThreadParams {
+  diameter: number;
+  /** Pas en mm, au plus le tiers du diamètre. Absent : pas ISO à gros filet du diamètre. */
+  pitch?: number;
+  length: number;
+  axis: 'X' | 'Y' | 'Z';
+  position: { x: number; y: number; z: number };
+  operation: VolumeOperation;
+}
+
+export type ThreadFeature = FeatureBase<'thread', ThreadParams>;
 
 /**
  * Coque : la pièce est vidée en gardant une paroi d'épaisseur `thickness` (mm). Les faces

@@ -15,6 +15,7 @@ import { evaluatePrimitive } from './primitive/evaluate';
 import { evaluateGear } from './gear/evaluate';
 import { evaluateServo } from './servo/evaluate';
 import { evaluateBeam } from './beam/evaluate';
+import { evaluateThread } from './thread/evaluate';
 import { evaluateMove } from './move/evaluate';
 import { evaluateHole } from './hole/evaluate';
 import { evaluatePlane } from './plane/evaluate';
@@ -43,6 +44,7 @@ export const FEATURE_EVALUATORS: Evaluators = {
   gear: evaluateGear,
   servo: evaluateServo,
   beam: evaluateBeam,
+  thread: evaluateThread,
   move: evaluateMove,
   hole: evaluateHole,
   plane: evaluatePlane,

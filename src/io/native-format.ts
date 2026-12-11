@@ -947,7 +947,7 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
   if (!o) return null;
   const id = str(v, o, 'id', path);
   const name = str(v, o, 'name', path);
-  const type = oneOf(v, o, 'type', path, ['sketch', 'extrude', 'pocket', 'engrave', 'revolve', 'imported-solid', 'fillet', 'chamfer', 'pattern', 'mirror', 'primitive', 'shell', 'loft', 'sweep', 'split', 'draft', 'thicken', 'gear', 'beam', 'move', 'hole', 'servo', 'plane', 'axis', 'sheet', 'flange', 'fold', 'image'] as const);
+  const type = oneOf(v, o, 'type', path, ['sketch', 'extrude', 'pocket', 'engrave', 'revolve', 'imported-solid', 'fillet', 'chamfer', 'pattern', 'mirror', 'primitive', 'shell', 'loft', 'sweep', 'split', 'draft', 'thicken', 'gear', 'beam', 'thread', 'move', 'hole', 'servo', 'plane', 'axis', 'sheet', 'flange', 'fold', 'image'] as const);
   const p = obj(v, o.params, `${path}.params`);
   if (!p) return null;
   const pp = `${path}.params`;
@@ -1149,6 +1149,22 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
         params: {
           system: oneOf(v, p, 'system', pp, ['vslot', 'tslot', 'makerbeam'] as const),
           size: oneOf(v, p, 'size', pp, ['2020', '2040', '2060', '2080', '4040', '4080', '1010'] as const),
+          length: num(v, p, 'length', pp, { min: 0 }),
+          axis: oneOf(v, p, 'axis', pp, ['X', 'Y', 'Z'] as const),
+          position: { x: num(v, pos, 'x', `${pp}.position`), y: num(v, pos, 'y', `${pp}.position`), z: num(v, pos, 'z', `${pp}.position`) },
+          operation: oneOf(v, p, 'operation', pp, ['add', 'cut', 'common'] as const),
+        },
+      };
+    }
+    case 'thread': {
+      const pos = obj(v, p.position, `${pp}.position`) ?? {};
+      return {
+        id,
+        name,
+        type,
+        params: {
+          diameter: num(v, p, 'diameter', pp, { min: 0 }),
+          ...(p.pitch !== undefined ? { pitch: num(v, p, 'pitch', pp, { min: 0 }) } : {}),
           length: num(v, p, 'length', pp, { min: 0 }),
           axis: oneOf(v, p, 'axis', pp, ['X', 'Y', 'Z'] as const),
           position: { x: num(v, pos, 'x', `${pp}.position`), y: num(v, pos, 'y', `${pp}.position`), z: num(v, pos, 'z', `${pp}.position`) },

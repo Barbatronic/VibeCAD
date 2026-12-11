@@ -843,6 +843,13 @@ const PATHS: Record<string, JSX.Element> = {
       <circle cx="12" cy="12" r="6.5" />
     </>
   ),
+  /** Filetage : tige vue de côté, filets en biais. */
+  thread: (
+    <>
+      <path d="M8 3.5h8M8 3.5v17M16 3.5v17M8 20.5h8" />
+      <path d="M8 6.5l8-1.5M8 10l8-1.5M8 13.5l8-1.5M8 17l8-1.5" />
+    </>
+  ),
   /** Profilé aluminium à rainures (section 20 × 20). */
   beam: (
     <>
