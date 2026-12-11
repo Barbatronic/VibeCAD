@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { addFeature, findPart, makePlaneFeature, makePocketFeature, makeSketchFeature } from '../../src/domain/document';
 import { serializeDocument } from '../../src/io/native-format';
 import { buildPlateDocument, holeSketch } from '../helpers/plate';
-import { appState, buildPlateViaUi, expectVolume, openApp, clickTool } from './helpers';
+import { appState, buildPlateViaUi, expectVolume, openApp, clickTool, historyList, showLeftTab } from './helpers';
 
 const PLATE = 9000 - Math.PI * 9 * 5;
 
@@ -21,7 +21,7 @@ test('symétrie : reflet de toute la pièce par rapport à YZ, puis à XY', asyn
   // Le secteur montre la symétrie : son bouton à lui, ou (secteur replié) le dernier outil utilisé.
   await expect(page.locator('.sector', { hasText: 'Répéter' }).getByRole('button', { name: /Symétrie/ }).locator('visible=true').first()).toBeVisible();
 
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Symétrie 1' }).dblclick();
   await page.getByRole('group', { name: 'Plan de symétrie (le miroir)' }).getByRole('button', { name: 'XY' }).click();
   await expect(page.getByText('Aperçu à jour')).toBeVisible();
@@ -69,6 +69,7 @@ test('variante symétrique d’une pièce (clic droit dans la liste) : nouvelle 
   await openApp(page);
   await buildPlateViaUi(page);
   await expectVolume(page, PLATE);
+  await showLeftTab(page, 'parts');
   await page.locator('.part-row', { hasText: 'Pièce 1' }).first().click({ button: 'right', position: { x: 60, y: 12 } });
   await page.getByRole('menuitem', { name: /Variante symétrique/ }).click();
   await expect.poll(() => appState(page, (s) => s.doc.parts.map((p: any) => p.name))).toEqual(['Pièce 1', 'Pièce 1 (symétrique)']);
@@ -76,5 +77,5 @@ test('variante symétrique d’une pièce (clic droit dans la liste) : nouvelle 
   await expect.poll(async () => Math.round((await variant())?.volume ?? 0)).toBe(Math.round(PLATE));
   await expect.poll(async () => Math.round((await variant())?.bbox.min.x ?? 0)).toBe(-60);
   // Le plan du miroir se change dans l'étape de la variante.
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('Variante symétrique');
+  await expect((await historyList(page))).toContainText('Variante symétrique');
 });

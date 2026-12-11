@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, clickTool, expectVolume, openApp, volumes } from './helpers';
+import { appState, buildPlateViaUi, clickTool, expectVolume, openApp, volumes, historyList } from './helpers';
 
 const HOLE = Math.PI * 9 * 5;
 
@@ -23,7 +23,7 @@ test('répétition : le trou refait 3 fois en ligne, puis en grille 3 × 2', asy
   await page.screenshot({ path: 'tests/output/e2e-repetition.png' });
 
   // Modifier : ajouter une deuxième direction (Y, 10 mm).
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Répétition 1' }).dblclick();
   await page.getByText('Deuxième direction (grille)').click();
   await page.locator('#draft-spacing2').fill('10');

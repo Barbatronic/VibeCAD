@@ -4,13 +4,14 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AssemblyInstance, Feature, Id, Part, PartFolder, SubAssembly } from '../domain/model';
 import type { FeatureStatus } from '../domain/status';
-import { definitionOf, featureSummary } from '../features/registry';
+import { definitionOf, featureDependencies, featureSummary } from '../features/registry';
 import { activeCount } from '../app/rollback';
 import { partLocked } from '../app/availability';
 import { closedDocument, subassemblyContains } from '../domain/subassemblies';
 import { fixedInstanceId } from '../domain/document';
 import { ensembleParent, ensembleParts, ensemblePath } from '../domain/ensembles';
 import { useAppState, useController } from './context';
+import { APP_NAME } from '../meta';
 import { AssemblySection } from './AssemblyUi';
 import { FabricationSection, RenderSection, SimulationSection, VersionsSection } from './lazy';
 import { ParametersSection } from './ParametersUi';
@@ -60,6 +61,8 @@ function useFolded(key: keyof typeof folded): [boolean, () => void] {
 
 /** Dossiers repliés (gardé d'un atelier à l'autre, pas enregistré dans le projet). */
 const closedFolders = new Set<Id>();
+/** Étapes de l'historique dont les esquisses rangées dessous sont dépliées (même portée). */
+const openSteps = new Set<Id>();
 /** Pièces dont les exemplaires sont dépliés (même portée que les dossiers). */
 const openCopies = new Set<Id>();
 const NO_FOLDERS: PartFolder[] = [];
@@ -129,7 +132,7 @@ function PartMenu(props: { x: number; y: number; label: string; items: { icon: s
   );
 }
 
-function PartsSection() {
+function PartsSection(props: { tabbed?: boolean }) {
   const c = useController();
   // Liste retirée (changement d'atelier) pendant un survol : la vue ne reste pas estompée.
   useEffect(() => () => c.setHoverPart(null), []);
@@ -140,7 +143,9 @@ function PartsSection() {
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
   const isolated = parts.find((p) => p.id === isolatedId);
-  const [fold, toggleFold] = useFolded('parts');
+  const [folded, toggleFold] = useFolded('parts');
+  // Onglet : la liste prend tout le volet, sans repli ni poignée.
+  const fold = !props.tabbed && folded;
   const shown = fold ? parts.filter((p) => p.id === activePartId) : parts;
   const sectionRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -185,6 +190,11 @@ function PartsSection() {
   const asm = useAppState((s) => s.workspace === 'assembly');
   const asmSel = useAppState((s) => (s.assemblySelection?.kind === 'instance' ? s.assemblySelection.id : null));
   const canSubs = useAppState((s) => allows(s.level, 'assembly:subassemblies'));
+  const canStep = useAppState((s) => allows(s.level, 'import-step'));
+  const canBoard = useAppState((s) => allows(s.level, 'workspace:assembly'));
+  /** Menu « Importer » de l'en-tête (position d'ouverture). */
+  const [importMenu, setImportMenu] = useState<{ x: number; y: number } | null>(null);
+  const importClosedAt = useRef(0);
   const ensembles = closed.subassemblies ?? NO_ENSEMBLES;
   const canEnsemble = useAppState((s) => allows(s.level, 'workspace:assembly'));
   /** Contenu d'un niveau : l'assemblage principal (`null`) ou un ensemble. */
@@ -575,9 +585,14 @@ function PartsSection() {
   const menuEnsemble = menu ? ensembles.find((e) => e.id === menu.id) : undefined;
   const menuFolder = menu ? folders.find((f) => f.id === menu.id) : undefined;
   return (
-    <section class={`panel-section parts-section${asm ? ' in-assembly' : ''}${height !== null && !fold ? ' has-height' : ''}`} aria-labelledby="parts-title" ref={sectionRef} style={height !== null && !fold ? { maxHeight: `${height}px` } : undefined}>
+    <section
+      class={`panel-section parts-section${asm ? ' in-assembly' : ''}${props.tabbed ? ' is-tab' : height !== null && !fold ? ' has-height' : ''}`}
+      aria-labelledby={props.tabbed ? 'left-tab-parts' : 'parts-title'}
+      ref={sectionRef}
+      style={height !== null && !fold && !props.tabbed ? { maxHeight: `${height}px` } : undefined}
+    >
       <div class="panel-header">
-        <button
+        {props.tabbed ? null : <button
           type="button"
           class="section-toggle"
           aria-expanded={!fold}
@@ -587,7 +602,7 @@ function PartsSection() {
           <Icon name={fold ? 'chevron-right' : 'chevron-down'} />
           <span id="parts-title">Pièces</span>
           {parts.length > 1 ? <span class="count">{parts.length}</span> : null}
-        </button>
+        </button>}
         <span class="spacer" />
         <IconButton
           id="part-folder"
@@ -614,13 +629,37 @@ function PartsSection() {
           />
         ) : null}
         <IconButton
-          id="part-component"
+          id="part-import"
           icon="import"
-          label={busy ? 'Insérer un composant (terminez d’abord l’opération en cours)' : 'Insérer un composant d’une bibliothèque (roulement, moteur, poulie…)'}
+          label={busy ? 'Importer (terminez d’abord l’opération en cours)' : 'Importer : composant, projet, STEP…'}
           small
           disabled={busy}
-          onClick={() => c.openComponents()}
+          menu
+          expanded={importMenu !== null}
+          onClick={(e: MouseEvent) => {
+            // Clic sur le bouton menu ouvert : le menu vient de se fermer (clic à l'extérieur), il reste fermé.
+            if (Date.now() - importClosedAt.current < 300) return;
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            setImportMenu(importMenu ? null : { x: r.left, y: r.bottom + 4 });
+          }}
         />
+        {importMenu ? (
+          <PartMenu
+            x={importMenu.x}
+            y={importMenu.y}
+            label="Importer"
+            onClose={() => {
+              importClosedAt.current = Date.now();
+              setImportMenu(null);
+            }}
+            items={[
+              { icon: 'import', label: 'Composant d’une bibliothèque…', action: () => c.openComponents() },
+              { icon: 'import', label: `Projet ${APP_NAME}…`, action: () => void c.importProjectFile() },
+              ...(canStep ? [{ icon: 'import', label: 'Fichier STEP ou STL…', action: () => void c.importStep() }] : []),
+              ...(canBoard ? [{ icon: 'import', label: 'Carte KiCad (dossier du projet)…', action: () => void c.importKicadBoard() }] : []),
+            ]}
+          />
+        ) : null}
         <IconButton
           id="part-add"
           icon="plus"
@@ -635,7 +674,7 @@ function PartsSection() {
           <div class="level-bar" role="navigation" aria-label="Niveau de l’assemblage">
             <button type="button" id="as-back" class="level-back" onClick={() => c.editSubassembly(null)} title="Revenir à l’assemblage principal">
               <Icon name="chevron-left" />
-              Principal
+              <span class="level-back-label">Principal</span>
             </button>
             {ensemblePath(closed, openLevel).map((id, i, all) =>
               i < all.length - 1
@@ -648,7 +687,7 @@ function PartsSection() {
                 : [
                     <span key={`s${id}`} class="level-sep">›</span>,
                     <Icon key="i" name="group" class="folder-icon" />,
-                    <strong key={id} class="level-name">{levelName(id)}</strong>,
+                    <strong key={id} class="level-name" title={levelName(id)}>{levelName(id)}</strong>,
                   ],
             )}
           </div>
@@ -723,7 +762,7 @@ function PartsSection() {
           </div>
         ) : null}
       </div>
-      {!fold && (overflow || height !== null) ? (
+      {!fold && !props.tabbed && (overflow || height !== null) ? (
         <div
           class="parts-resize"
           role="separator"
@@ -914,7 +953,10 @@ function IssueBox(props: { part: Part; feature: Feature; status: FeatureStatus }
   );
 }
 
-function HistorySection() {
+/** Esquisse rangée sous une étape ; `others` : les autres étapes qui l'utilisent (esquisse partagée). */
+type Step = { feature: Feature; index: number; others: string[] };
+
+function HistorySection(props: { tabbed?: boolean }) {
   const c = useController();
   const part = useAppState((s) => s.doc.parts.find((p) => p.id === s.activePartId) ?? s.doc.parts[0]);
   const statuses = useAppState((s) => (part ? s.display[part.id]?.result.statuses : undefined));
@@ -934,7 +976,9 @@ function HistorySection() {
   });
   const [renaming, setRenaming] = useState<Id | null>(null);
   const [featureMenu, setFeatureMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
-  const [foldHistory, toggleFoldHistory] = useFolded('history');
+  const [foldedHistory, toggleFoldHistory] = useFolded('history');
+  const foldHistory = !props.tabbed && foldedHistory;
+  const [, refresh] = useState(0);
   const list = useRef<HTMLOListElement>(null);
   if (!part) return null;
   const statusOf = (id: Id) => statuses?.find((st) => st.featureId === id);
@@ -946,6 +990,34 @@ function HistorySection() {
   // Repliée : seule l'étape choisie (sinon l'esquisse en cours, sinon la dernière étape calculée).
   const selectedId = selection?.kind === 'feature' && part.features.some((f) => f.id === selection.featureId) ? selection.featureId : null;
   const shownId = foldHistory ? (selectedId ?? editingSketch ?? part.features[active - 1]?.id ?? null) : null;
+  // Esquisse rangée sous chaque étape qui s'en sert, si toutes sont du même côté de la barre de
+  // retour. Une esquisse inutilisée ou en cours de modification reste à sa place.
+  const nestedIn = new Set<Id>();
+  const kidsOf = new Map<Id, Step[]>();
+  if (!foldHistory) {
+    const indexOf = new Map(part.features.map((f, i) => [f.id, i]));
+    const users = new Map<Id, number[]>();
+    part.features.forEach((g, j) => {
+      if (g.type === 'sketch') return;
+      for (const d of new Set(featureDependencies(g))) {
+        const i = indexOf.get(d);
+        if (i !== undefined && i < j && part.features[i]!.type === 'sketch') users.set(d, [...(users.get(d) ?? []), j]);
+      }
+    });
+    for (const [id, js] of users) {
+      const i = indexOf.get(id)!;
+      if (id === editingSketch || js.some((j) => i < active !== j < active)) continue;
+      nestedIn.add(id);
+      for (const j of js) {
+        const by = part.features[j]!.id;
+        const others = js.filter((k) => k !== j).map((k) => part.features[k]!.name);
+        kidsOf.set(by, [...(kidsOf.get(by) ?? []), { feature: part.features[i]!, index: i, others }].sort((x, y) => x.index - y.index));
+      }
+    }
+  }
+  /** Esquisse rangée montrée d'office : choisie, ou en erreur. */
+  const mustShow = (f: Feature, index: number) =>
+    (selection?.kind === 'feature' && selection.featureId === f.id) || (index < active && (statusOf(f.id)?.state ?? 'ok') !== 'ok');
   const draftRow = draft ? (
     <li key="draft-row">
       <div class="feature-row is-selected">
@@ -961,11 +1033,16 @@ function HistorySection() {
   ) : null;
   const n = part.features.length;
   /** Nombre d'étapes actives pour une position verticale du pointeur (milieu des lignes d'étape). */
-  const countAt = (clientY: number): number =>
-    Array.from(list.current?.querySelectorAll<HTMLElement>(':scope > li[data-step]') ?? []).filter((el) => {
+  const countAt = (clientY: number): number => {
+    // Les lignes suivent l'ordre de l'historique ; une étape porte le compte jusqu'à elle (ses
+    // esquisses rangées dessous la précèdent).
+    let count = 0;
+    for (const el of Array.from(list.current?.querySelectorAll<HTMLElement>(':scope > li[data-step]') ?? [])) {
       const r = el.getBoundingClientRect();
-      return r.top + r.height / 2 < clientY;
-    }).length;
+      if (r.top + r.height / 2 < clientY) count = Number(el.dataset.step);
+    }
+    return count;
+  };
   const onMarkerKey = (e: KeyboardEvent) => {
     const moves: Record<string, number> = { ArrowUp: active - 1, ArrowDown: active + 1, Home: 0, End: n };
     const to = moves[e.key];
@@ -1022,10 +1099,122 @@ function HistorySection() {
       ) : null}
     </li>
   );
+  /** Ligne d'une étape ; `group` : esquisses rangées dessous ; `nested` : esquisse rangée. */
+  const stepRow = (f: Feature, index: number, group: { open: boolean; kids: Step[] } | null, nested = false, others: string[] = []): ComponentChildren => {
+            const after = index >= active;
+            const status = after ? undefined : statusOf(f.id);
+            const def = definitionOf(f);
+            const selected = selection?.kind === 'feature' && selection.featureId === f.id;
+            return (
+              <li key={f.id} data-step={nested ? undefined : index + 1}>
+                <div
+                  class={`feature-row${selected || editingSketch === f.id ? ' is-selected' : ''}${status?.state === 'blocked' ? ' is-blocked' : ''}${after ? ' is-rolled-back' : ''}${(f.type === 'sketch' || f.type === 'image' || f.type === 'plane' || f.type === 'axis') && f.visible === false ? ' is-hidden' : ''}`}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setFeatureMenu({ id: f.id, x: e.clientX, y: e.clientY });
+                  }}
+                >
+                  {group ? (
+                    <button
+                      type="button"
+                      class="step-toggle"
+                      aria-expanded={group.open}
+                      aria-label={`${group.open ? 'Replier' : 'Déplier'} : ${group.kids.map((k) => k.feature.name).join(', ')}`}
+                      title={group.kids.map((k) => k.feature.name).join(', ')}
+                      onClick={() => {
+                        if (group.open) openSteps.delete(f.id);
+                        else openSteps.add(f.id);
+                        refresh((v) => v + 1);
+                      }}
+                    >
+                      <Icon name={group.open ? 'chevron-down' : 'chevron-right'} />
+                    </button>
+                  ) : null}
+                  {renaming === f.id ? (
+                    <InlineRename
+                      value={f.name}
+                      label="Nouveau nom de l’étape"
+                      onDone={(v) => {
+                        setRenaming(null);
+                        if (v !== null) c.renameFeature(f.id, v);
+                      }}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      class="feature-main"
+                      aria-pressed={selected}
+                      title={`${def.explanation}\nDouble-cliquez pour modifier.`}
+                      onClick={() => c.select({ kind: 'feature', partId: part.id, featureId: f.id })}
+                      onDblClick={() => c.editFeature(f.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'F2') {
+                          e.preventDefault();
+                          setRenaming(f.id);
+                        }
+                      }}
+                    >
+                      <span class="feature-icon-wrap">
+                        <Icon name={def.icon} class="feature-icon" />
+                        {after ? null : <StatusDot status={status} dof={f.type === 'sketch' ? (sketchDof[f.id] ?? null) : null} />}
+                      </span>
+                      <span class="feature-texts">
+                        <span class="name">
+                          {others.length ? (
+                            <span class="shared-mark" title={`Esquisse partagée, aussi utilisée par ${others.map((o) => `« ${o} »`).join(', ')}`}>
+                              <Icon name="link" />
+                              <span class="visually-hidden">Esquisse partagée : </span>
+                            </span>
+                          ) : null}
+                          {f.name}
+                        </span>
+                        <span class="status-line">
+                          {after ? <span class="status-badge status-rolled-back">{editingIndex >= 0 ? 'Après l’esquisse' : 'Non calculée'}</span> : <StatusBadge status={status} />}
+                          <span class="summary">{featureSummary(f)}</span>
+                          {!after && (stepMs?.[f.id] ?? 0) >= SLOW_STEP_MS ? (
+                            <span class={`step-time${stepMs![f.id]! >= 1000 ? ' is-slow' : ''}`} title="Durée de calcul de cette étape (dernière mesure)">
+                              {formatStepMs(stepMs![f.id]!)}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                  <span class="row-actions">
+                    {f.type !== 'imported-solid' ? <IconButton icon="edit" label={`Modifier « ${f.name} »`} small onClick={() => c.editFeature(f.id)} /> : null}
+                    {f.type === 'sketch' ? <IconButton icon="swap" label={`Changer le support de « ${f.name} »`} small onClick={() => c.repairSketch(f.id)} /> : null}
+                    {f.type === 'sketch' && f.params.support.kind === 'face' && f.params.support.context ? (
+                      <IconButton
+                        icon="pivot"
+                        small
+                        pressed={!!f.params.support.context.frozen}
+                        label={f.params.support.context.frozen ? `Suivre de nouveau l’assemblage pour « ${f.name} »` : `Figer la place de la voisine pour « ${f.name} » (ne plus suivre l’assemblage)`}
+                        onClick={() => c.toggleContextFrozen(f.id)}
+                      />
+                    ) : null}
+                    {f.type === 'sketch' || f.type === 'image' || f.type === 'plane' || f.type === 'axis' ? (
+                      <IconButton icon={f.visible !== false ? 'eye' : 'eye-off'} label={f.visible !== false ? `Masquer « ${f.name} »` : `Afficher « ${f.name} »`} small onClick={() => c.toggleSketchVisible(f.id)} />
+                    ) : null}
+                    <IconButton icon="trash" label={`Supprimer « ${f.name} »`} small onClick={() => c.deleteFeature(f.id)} />
+                  </span>
+                </div>
+                {status && status.state !== 'ok' ? <IssueBox part={part} feature={f} status={status} /> : null}
+                {group?.open ? (
+                  <ol class="feature-list nested-steps" aria-label={`Esquisses de ${f.name}`}>
+                    {group.kids.map((k) => stepRow(k.feature, k.index, null, true, k.others))}
+                  </ol>
+                ) : null}
+              </li>
+            );
+  };
   return (
-    <section class="panel-section grow" aria-labelledby="history-title">
+    <section class={`panel-section grow${props.tabbed ? ' is-tab' : ''}`} aria-labelledby={props.tabbed ? 'left-tab-history' : 'history-title'}>
       <div class="panel-header">
-        <button
+        {props.tabbed ? (
+          <span class="section-sub" title={part.name}>
+            {part.name}
+          </span>
+        ) : <button
           type="button"
           class="section-toggle"
           aria-expanded={!foldHistory}
@@ -1038,7 +1227,8 @@ function HistorySection() {
           </span>
           <span class="section-sub" title={part.name}>{part.name}</span>
           {part.features.length > 1 && !partLocked(part) ? <span class="count">{part.features.length}</span> : null}
-        </button>
+        </button>}
+        <span class="spacer" />
         {clipboard && !partLocked(part) ? <IconButton icon="import" small label={`Coller « ${clipboard} » dans « ${part.name} » (Ctrl+V)`} onClick={() => c.pasteSketch()} /> : null}
       </div>
       <div class="panel-body">
@@ -1073,86 +1263,14 @@ function HistorySection() {
             Pièce vide.
           </p>
         ) : null}
-        <ol class="feature-list history-list" ref={list} aria-label={`Étapes de construction de ${part.name}`}>
+        <ol class={`feature-list history-list${kidsOf.size ? ' has-steps' : ''}`} ref={list} aria-label={`Étapes de construction de ${part.name}`}>
           {active === 0 && part.features.length > 0 && !foldHistory ? [draftRow, rollbackMarker] : null}
           {part.features.flatMap((f, index) => {
             if (foldHistory && f.id !== shownId) return [];
-            const after = index >= active;
-            const status = after ? undefined : statusOf(f.id);
-            const def = definitionOf(f);
-            const selected = selection?.kind === 'feature' && selection.featureId === f.id;
-            const row = (
-              <li key={f.id} data-step>
-                <div
-                  class={`feature-row${selected || editingSketch === f.id ? ' is-selected' : ''}${status?.state === 'blocked' ? ' is-blocked' : ''}${after ? ' is-rolled-back' : ''}${(f.type === 'sketch' || f.type === 'image' || f.type === 'plane' || f.type === 'axis') && f.visible === false ? ' is-hidden' : ''}`}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setFeatureMenu({ id: f.id, x: e.clientX, y: e.clientY });
-                  }}
-                >
-                  {renaming === f.id ? (
-                    <InlineRename
-                      value={f.name}
-                      label="Nouveau nom de l’étape"
-                      onDone={(v) => {
-                        setRenaming(null);
-                        if (v !== null) c.renameFeature(f.id, v);
-                      }}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      class="feature-main"
-                      aria-pressed={selected}
-                      title={`${def.explanation}\nDouble-cliquez pour modifier.`}
-                      onClick={() => c.select({ kind: 'feature', partId: part.id, featureId: f.id })}
-                      onDblClick={() => c.editFeature(f.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'F2') {
-                          e.preventDefault();
-                          setRenaming(f.id);
-                        }
-                      }}
-                    >
-                      <span class="feature-icon-wrap">
-                        <Icon name={def.icon} class="feature-icon" />
-                        {after ? null : <StatusDot status={status} dof={f.type === 'sketch' ? (sketchDof[f.id] ?? null) : null} />}
-                      </span>
-                      <span class="feature-texts">
-                        <span class="name">{f.name}</span>
-                        <span class="status-line">
-                          {after ? <span class="status-badge status-rolled-back">{editingIndex >= 0 ? 'Après l’esquisse' : 'Non calculée'}</span> : <StatusBadge status={status} />}
-                          <span class="summary">{featureSummary(f)}</span>
-                          {!after && (stepMs?.[f.id] ?? 0) >= SLOW_STEP_MS ? (
-                            <span class={`step-time${stepMs![f.id]! >= 1000 ? ' is-slow' : ''}`} title="Durée de calcul de cette étape (dernière mesure)">
-                              {formatStepMs(stepMs![f.id]!)}
-                            </span>
-                          ) : null}
-                        </span>
-                      </span>
-                    </button>
-                  )}
-                  <span class="row-actions">
-                    {f.type !== 'imported-solid' ? <IconButton icon="edit" label={`Modifier « ${f.name} »`} small onClick={() => c.editFeature(f.id)} /> : null}
-                    {f.type === 'sketch' ? <IconButton icon="swap" label={`Changer le support de « ${f.name} »`} small onClick={() => c.repairSketch(f.id)} /> : null}
-                    {f.type === 'sketch' && f.params.support.kind === 'face' && f.params.support.context ? (
-                      <IconButton
-                        icon="pivot"
-                        small
-                        pressed={!!f.params.support.context.frozen}
-                        label={f.params.support.context.frozen ? `Suivre de nouveau l’assemblage pour « ${f.name} »` : `Figer la place de la voisine pour « ${f.name} » (ne plus suivre l’assemblage)`}
-                        onClick={() => c.toggleContextFrozen(f.id)}
-                      />
-                    ) : null}
-                    {f.type === 'sketch' || f.type === 'image' || f.type === 'plane' || f.type === 'axis' ? (
-                      <IconButton icon={f.visible !== false ? 'eye' : 'eye-off'} label={f.visible !== false ? `Masquer « ${f.name} »` : `Afficher « ${f.name} »`} small onClick={() => c.toggleSketchVisible(f.id)} />
-                    ) : null}
-                    <IconButton icon="trash" label={`Supprimer « ${f.name} »`} small onClick={() => c.deleteFeature(f.id)} />
-                  </span>
-                </div>
-                {status && status.state !== 'ok' ? <IssueBox part={part} feature={f} status={status} /> : null}
-              </li>
-            );
+            if (nestedIn.has(f.id)) return [];
+            const kids = kidsOf.get(f.id) ?? [];
+            const open = kids.length > 0 && (openSteps.has(f.id) || kids.some((k) => mustShow(k.feature, k.index)));
+            const row = stepRow(f, index, kids.length ? { open, kids } : null);
             if (foldHistory) return [row];
             return index === active - 1 && active < part.features.length ? [row, draftRow, rollbackMarker] : [row];
           })}
@@ -1259,6 +1377,62 @@ function WidthHandle() {
   );
 }
 
+type LeftTab = 'parts' | 'history' | 'parameters';
+/** Onglet du volet (gardé d'un atelier à l'autre, le volet étant recréé). */
+let leftTab: LeftTab = 'parts';
+
+/** Volet de l'atelier Pièces : Pièces, Historique, Paramètres, un onglet à la fois sur toute la hauteur. */
+function ModelTabs(props: { canParameters: boolean }) {
+  const [tab, setTab] = useState<LeftTab>(leftTab);
+  const partCount = useAppState((s) => s.doc.parts.length);
+  const paramCount = useAppState((s) => s.doc.parameters?.length ?? 0);
+  const tabs: { id: LeftTab; label: string; count: number }[] = [
+    { id: 'parts', label: 'Pièces', count: partCount > 1 ? partCount : 0 },
+    { id: 'history', label: 'Historique', count: 0 },
+    ...(props.canParameters ? [{ id: 'parameters' as const, label: 'Paramètres', count: paramCount }] : []),
+  ];
+  const current = tabs.some((t) => t.id === tab) ? tab : 'parts';
+  const choose = (id: LeftTab) => {
+    leftTab = id;
+    setTab(id);
+  };
+  return (
+    <>
+      <div
+        class="left-tabs"
+        role="tablist"
+        aria-label="Volet"
+        onKeyDown={(e) => {
+          const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+          if (!step) return;
+          e.preventDefault();
+          const i = tabs.findIndex((t) => t.id === current);
+          const next = tabs[(i + step + tabs.length) % tabs.length]!;
+          choose(next.id);
+          (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`#left-tab-${next.id}`)?.focus();
+        }}
+      >
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`left-tab-${t.id}`}
+            class="left-tab"
+            aria-selected={current === t.id}
+            tabIndex={current === t.id ? 0 : -1}
+            onClick={() => choose(t.id)}
+          >
+            {t.label}
+            {t.count ? <span class="count">{t.count}</span> : null}
+          </button>
+        ))}
+      </div>
+      {current === 'parts' ? <PartsSection tabbed /> : current === 'history' ? <HistorySection tabbed /> : <ParametersSection tabbed />}
+    </>
+  );
+}
+
 export function LeftPanel() {
   const workspace = useAppState((s) => s.workspace);
   const canParameters = useAppState((s) => allows(s.level, 'parameters'));
@@ -1279,11 +1453,7 @@ export function LeftPanel() {
       ) : workspace === 'versions' ? (
         <VersionsSection />
       ) : (
-        <>
-          <PartsSection />
-          {canParameters ? <ParametersSection /> : null}
-          <HistorySection />
-        </>
+        <ModelTabs canParameters={canParameters} />
       )}
     </aside>
   );

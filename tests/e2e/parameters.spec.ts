@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME } from './helpers';
+import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, historyList, showLeftTab } from './helpers';
 
 const HOLE = Math.PI * 9;
 
@@ -19,6 +19,7 @@ test('paramètres : une épaisseur et une largeur nommées pilotent l’extrusio
     await expr.fill(expression);
     await expr.press('Enter');
   };
+  await showLeftTab(page, 'parameters');
   await addParameter.click();
   await setParameter(1, 'ep', '5');
   await addParameter.click();
@@ -26,7 +27,7 @@ test('paramètres : une épaisseur et une largeur nommées pilotent l’extrusio
   await expect(section.locator('.param-value')).toHaveText('= 60');
 
   // L'extrusion prend « ep*2 » (10 mm).
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.locator('.feature-main', { hasText: 'Extrusion 1' }).dblclick();
   // Le bouton « ƒ » ouvre la liste de tous les paramètres ; ↓ puis Entrée insère le second.
   await page.locator('#draft-distance').fill('');
@@ -72,6 +73,7 @@ test('paramètres : une épaisseur et une largeur nommées pilotent l’extrusio
   await expectVolume(page, (1800 - HOLE) * 10);
 
   // Changer « ep » met à jour l'épaisseur et la largeur (ep*12) : 72 × 30 × 6.
+  await showLeftTab(page, 'parameters');
   await page.getByLabel('Valeur ou équation de « ep »').fill('6');
   await page.getByLabel('Valeur ou équation de « ep »').press('Enter');
   await expectVolume(page, (72 * 30 - HOLE) * 12);
@@ -84,6 +86,7 @@ test('paramètres : une épaisseur et une largeur nommées pilotent l’extrusio
   expect(await appState(page, (s) => s.doc.parts[0].features.find((f: any) => f.type === 'extrude').expressions)).toEqual({ distance: 'epaisseur*2' });
 
   // En rouvrant l'extrusion, le champ montre l'équation.
+  await showLeftTab(page, 'history');
   await history.locator('.feature-main', { hasText: 'Extrusion 1' }).dblclick();
   await expect(page.locator('#draft-distance')).toHaveValue('epaisseur*2');
   await page.keyboard.press('Escape');

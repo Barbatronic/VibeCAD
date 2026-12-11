@@ -7,10 +7,11 @@
  *   node scripts/sync-site-docs.mjs [chemin du dépôt du site]   (défaut : ../barbatronic.github.io)
  *
  * Pour chaque page : en-tête Jekyll (titre = le « # » de tête, description = premier paragraphe,
- * date = dernier commit du fichier, ordre du menu), images copiées dans
- * assets/img/projets/vibecad/docs/, liens vers les autres pages publiées réécrits vers le site,
- * les autres vers GitHub. Le texte est protégé de Liquid ({% raw %}). Les pages générées
- * auparavant et retirées de la liste sont supprimées du site.
+ * date = date et heure du dernier commit du fichier, qui sert à montrer la doc la plus récente
+ * sur la fiche projet, ordre du menu), images copiées dans assets/img/projets/vibecad/docs/,
+ * liens vers les autres pages publiées réécrits vers le site, les autres vers GitHub. Le texte
+ * est protégé de Liquid ({% raw %}). Les pages générées auparavant et retirées de la liste sont
+ * supprimées du site.
  *
  * Règles du site appliquées à la copie (docs/ n'est pas modifié) :
  * - pas de tiret long ni demi-cadratin : une incise « — … — » passe entre parenthèses, un tiret
@@ -33,7 +34,6 @@ const MARK = '<!-- Page générée par scripts/sync-site-docs.mjs';
 
 /** Doc utilisateur, dans l'ordre du menu de la fiche projet. */
 const PAGES = [
-  'guide-pedagogique',
   'assemblage',
   'sous-assemblages',
   'references-entre-pieces',
@@ -60,12 +60,12 @@ mkdirSync(imagesDir, { recursive: true });
 
 const lastCommitDate = (file) => {
   try {
-    return execFileSync('git', ['log', '-1', '--format=%cs', '--', file], { cwd: ROOT, encoding: 'utf8' }).trim() || today();
+    return execFileSync('git', ['log', '-1', '--format=%cI', '--', file], { cwd: ROOT, encoding: 'utf8' }).trim() || today();
   } catch {
     return today();
   }
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date().toISOString().slice(0, 19) + 'Z';
 
 /** Premier paragraphe en texte simple, coupé à la fin d'une phrase (≈ 220 caractères au plus). */
 function description(body) {

@@ -1287,6 +1287,7 @@ textarea {
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   font-size: 13px;
+  overflow: hidden;
 }
 
 .level-back {
@@ -1308,8 +1309,38 @@ textarea {
 }
 
 .level-back svg {
+  flex: none;
   width: 14px;
   height: 14px;
+}
+
+/* Chemin trop long pour la largeur : le niveau ouvert reste lisible, le reste se raccourcit. */
+.level-bar > * {
+  flex: none;
+}
+
+/* « Principal » se réduit d'abord à sa flèche, puis les niveaux intermédiaires se raccourcissent. */
+.level-bar > #as-back {
+  flex: 0 1000 auto;
+  min-width: 22px;
+  overflow: hidden;
+}
+
+.level-back-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.level-back.level-up {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 1.6em;
+  padding: 2px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .level-sep {
@@ -1323,8 +1354,9 @@ textarea {
   color: var(--accent);
 }
 
-.level-name {
-  min-width: 0;
+.level-bar > .level-name {
+  flex: none;
+  max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5696,6 +5728,124 @@ option.is-unfit {
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
+}
+
+/* Volet de l'atelier Pièces en onglets : l'onglet choisi prend toute la hauteur. */
+.left-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 8px 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.left-tab {
+  display: inline-flex;
+  flex: 1 1 auto;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.left-tab:hover {
+  color: var(--text);
+}
+
+.left-tab[aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.left-tab .count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.left-panel .panel-section.is-tab {
+  flex: 1 1 0;
+  max-height: none;
+  min-height: 0;
+}
+
+.left-panel .left-tabs + .panel-section {
+  border-top: 0;
+}
+
+.params-section.is-tab .panel-body {
+  overflow-y: auto;
+}
+
+.panel-header > .section-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+/* Historique : esquisses rangées sous l'étape qui s'en sert (chevron dans la marge). */
+.history-list.has-steps {
+  padding-left: 16px;
+}
+
+.step-toggle {
+  position: absolute;
+  left: -18px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.step-toggle:hover {
+  color: var(--text);
+}
+
+.step-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.shared-mark {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: var(--accent);
+}
+
+.shared-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
+.nested-steps {
+  margin: 0 0 2px 10px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
 }
 
 /* Historique et liaisons : une ligne par élément (nom, puis détail estompé). */

@@ -18,7 +18,8 @@ async function serveLibrary(page: Page) {
 test('composants : parcourir une bibliothèque, chercher, insérer une pièce paramétrique puis dans l’assemblage', async ({ page }) => {
   await serveLibrary(page);
   await openApp(page);
-  await page.click('#part-component');
+  await page.click('#part-import');
+  await page.getByRole('menuitem', { name: /Composant d’une bibliothèque/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Composants' });
   await expect(dialog.getByRole('button', { name: /Roulements/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Poulies/ })).toBeVisible();
@@ -96,7 +97,8 @@ test('composants : ajouter et retirer une bibliothèque, erreurs expliquées', a
   await prefs.getByRole('button', { name: 'Ajouter', exact: true }).click();
   await expect(list.getByRole('listitem')).toHaveCount(2);
   await page.keyboard.press('Escape');
-  await page.click('#part-component');
+  await page.click('#part-import');
+  await page.getByRole('menuitem', { name: /Composant d’une bibliothèque/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Composants' });
   await expect(dialog.getByText(/index.json introuvable/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: /Roulements/ })).toBeVisible();
@@ -124,7 +126,8 @@ test('composants : « Actualiser » recharge les catalogues, et garde l’ancien
     }
   });
   await openApp(page);
-  await page.click('#part-component');
+  await page.click('#part-import');
+  await page.getByRole('menuitem', { name: /Composant d’une bibliothèque/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Composants' });
   await expect(dialog.getByRole('button', { name: /Roulements/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: /MakerBeam/ })).toHaveCount(0);

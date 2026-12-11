@@ -10,6 +10,8 @@ export interface SaveTarget {
   /** Nom du fichier choisi (affiché dans la barre d'état). */
   name: string;
   handle?: FileSystemFileHandleLike;
+  /** Date de modification du fichier (ms) lors de sa dernière lecture ou écriture par l'application. */
+  stamp?: number;
 }
 
 interface FileSystemWritableLike {
@@ -21,8 +23,8 @@ export interface FileSystemFileHandleLike {
   name: string;
   createWritable(): Promise<FileSystemWritableLike>;
   getFile(): Promise<File>;
-  queryPermission?(options: { mode: 'readwrite' }): Promise<PermissionState>;
-  requestPermission?(options: { mode: 'readwrite' }): Promise<PermissionState>;
+  queryPermission?(options: { mode: 'read' | 'readwrite' }): Promise<PermissionState>;
+  requestPermission?(options: { mode: 'read' | 'readwrite' }): Promise<PermissionState>;
 }
 
 interface PickerWindow {

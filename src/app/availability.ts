@@ -64,6 +64,14 @@ export function suggestedSketch(state: AppState, part: Part, type?: FeatureType)
   return [...candidates].reverse().find((s) => !used.has(s.id)) ?? candidates[candidates.length - 1] ?? null;
 }
 
+/** Vrai si la sélection est une face plane d'une pièce à jour. */
+export function planarFaceSelected(state: AppState): boolean {
+  const sel = state.selection;
+  if (sel?.kind !== 'face') return false;
+  const display = state.display[sel.partId];
+  return !!display && !display.stale && display.mesh?.faces[sel.index]?.surface === 'plane';
+}
+
 export function partHasSolid(state: AppState, partId: Id): boolean {
   return !!state.display[partId]?.result.analysis && (state.display[partId]?.result.analysis?.solidCount ?? 0) > 0;
 }
@@ -100,6 +108,8 @@ export function toolAvailability(state: AppState, type: FeatureType): Availabili
     }
     return yes;
   }
+  // Face plane choisie dans la vue : l'extrusion ou la poche part de son contour.
+  if ((type === 'extrude' || type === 'pocket') && planarFaceSelected(state)) return yes;
   const sketches = part.features.filter((f) => f.type === 'sketch');
   if (sketches.length === 0) return no(`Pour créer une ${label}, dessinez d’abord une esquisse fermée (bouton « Esquisse »).`);
   if (!suggestedSketch(state, part, type)) {

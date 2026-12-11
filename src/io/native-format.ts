@@ -5,6 +5,7 @@
  * dépendances, unités, noms) et les ressources géométriques des imports (STEP embarqués).
  * Aucun objet du noyau n'est sérialisé : la géométrie est reconstruite à l'ouverture.
  */
+import type { Vec3 } from '../math/vec';
 import { readRenderSettings } from '../domain/render';
 import { sheetProblems, toSheet } from '../domain/material-sheets';
 import { PART_MATERIALS } from '../domain/part-material';
@@ -408,8 +409,15 @@ function readPrintItem(v: Validator, raw: unknown, ip: string): PrintItem {
     copies: num(v, io, 'copies', ip, { min: 0, integer: true }),
     scale: num(v, io, 'scale', ip, { min: 0 }),
     ...(io.downFace !== undefined ? { downFace: readFaceRef(v, io.downFace, `${ip}.downFace`) } : {}),
+    ...(io.downNormal !== undefined ? { downNormal: readDownNormal(v, io.downNormal, `${ip}.downNormal`) } : {}),
     ...(io.series !== undefined ? { series: readSeries(v, io.series, `${ip}.series`) } : {}),
   };
+}
+
+/** Normale notée au choix d'une face (pose d'impression, contour laser). */
+function readDownNormal(v: Validator, raw: unknown, path: string): Vec3 {
+  const o = obj(v, raw, path) ?? {};
+  return { x: num(v, o, 'x', path), y: num(v, o, 'y', path), z: num(v, o, 'z', path) };
 }
 
 const SERIES_MODES = ['range', 'around', 'list'] as const;
@@ -682,6 +690,7 @@ function readLaser(v: Validator, la: Record<string, unknown>, path: string, part
           partId: str(v, io, 'partId', ip),
           copies: num(v, io, 'copies', ip, { min: 0, integer: true }),
           ...(io.face !== undefined ? { face: readFaceRef(v, io.face, `${ip}.face`) } : {}),
+          ...(io.faceNormal !== undefined ? { faceNormal: readDownNormal(v, io.faceNormal, `${ip}.faceNormal`) } : {}),
           ...(materialId && materialIds.has(materialId) ? { materialId } : {}),
         };
       })
@@ -1505,7 +1514,23 @@ function readSketchParams(v: Validator, p: Record<string, unknown>, path: string
     } else if (type === 'text') {
       const text = typeof o.text === 'string' ? o.text : (v.error(`${ep}.text`, 'texte attendu'), '');
       const angle = o.angle === undefined ? 0 : num(v, o, 'angle', ep);
-      entities.push({ id, type, anchor: str(v, o, 'anchor', ep), text, height: num(v, o, 'height', ep, { min: 0 }), ...(angle ? { angle } : {}), ...flags });
+      const align = o.align === undefined || o.align === 'left' ? undefined : o.align === 'center' || o.align === 'right' ? o.align : (v.error(`${ep}.align`, 'alignement attendu : left, center ou right'), undefined);
+      const verticalAlign = o.verticalAlign === undefined || o.verticalAlign === 'baseline' ? undefined : o.verticalAlign === 'middle' ? o.verticalAlign : (v.error(`${ep}.verticalAlign`, 'hauteur d’ancrage attendue : baseline ou middle'), undefined);
+      const maxWidth = o.maxWidth === undefined ? 0 : num(v, o, 'maxWidth', ep, { min: 0 });
+      const parameter = o.parameter === undefined ? undefined : typeof o.parameter === 'string' ? o.parameter : (v.error(`${ep}.parameter`, 'nom de paramètre attendu'), undefined);
+      entities.push({
+        id,
+        type,
+        anchor: str(v, o, 'anchor', ep),
+        text,
+        height: num(v, o, 'height', ep, { min: 0 }),
+        ...(angle ? { angle } : {}),
+        ...(align ? { align } : {}),
+        ...(verticalAlign ? { verticalAlign } : {}),
+        ...(maxWidth > 0 ? { maxWidth } : {}),
+        ...(parameter ? { parameter } : {}),
+        ...flags,
+      });
     } else if (type === 'stamp') {
       const outline = str(v, o, 'outline', ep);
       if (!isValidOutline(outline)) v.error(`${ep}.outline`, 'contour de tampon illisible');

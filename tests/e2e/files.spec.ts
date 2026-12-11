@@ -14,8 +14,7 @@ import { openExport,
   PLATE_VOLUME,
   session,
   sketchToScreen,
-  WIDE_PLATE_VOLUME,
-} from './helpers';
+  WIDE_PLATE_VOLUME, historyList, showLeftTab } from './helpers';
 
 async function exportStep(page: Page, file: string): Promise<string> {
   const dialog = await openExport(page, 'STEP');
@@ -45,7 +44,7 @@ test('enregistrer dans le navigateur, recharger, puis modifier la première esqu
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu', { name: 'Fichier' })).toHaveCount(0);
   await expectVolume(page, PLATE_VOLUME);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(history.getByRole('listitem')).toHaveCount(4);
 
   await history.locator('.feature-main', { hasText: 'Esquisse 1' }).dblclick();
@@ -74,14 +73,14 @@ test('exporter en STEP, importer le fichier dans un nouveau projet et le retrouv
   await expect.poll(() => appState(page, (s) => s.doc.parts[0].features.length)).toBe(0);
 
   // Import du fichier STEP exporté.
-  await openFileMenu(page);
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /Importer un fichier/ }).click()]);
+  await page.click('#part-import');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: /Fichier STEP ou STL/ }).click()]);
   await chooser.setFiles('tests/output/e2e-export.step');
   const dialog = page.getByRole('dialog', { name: /Importer/ });
   await expect(dialog.getByText(/1 solide trouvé/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Importer' }).click();
   await expectVolume(page, PLATE_VOLUME, 1);
-  await expect(page.locator('.feature-main', { hasText: 'e2e-export' })).toBeVisible();
+  await expect((await historyList(page)).locator('.feature-main', { hasText: 'e2e-export' })).toBeVisible();
 
   // Le contenu importé est embarqué : il reste disponible après enregistrement et rechargement.
   await page.keyboard.press('Control+s');
@@ -98,6 +97,7 @@ test('deux pièces nommées, masquées et exportées séparément', async ({ pag
   await buildPlateViaUi(page);
 
   // Seconde pièce : un bloc 15 × 15 × 10 posé à côté de la plaque.
+  await showLeftTab(page, 'parts');
   await page.click('#part-add');
   await page.locator('.part-row', { hasText: 'Pièce 2' }).locator('.part-select').dblclick();
   await page.getByRole('textbox', { name: 'Nouveau nom de la pièce' }).fill('Cale');
@@ -174,15 +174,15 @@ test('un projet ouvert depuis le disque se réenregistre dans le même fichier (
   // Sélecteurs du système simulés : un seul fichier « plaque.vibecad » dont on garde les écritures.
   await page.addInitScript(() => {
     const w = window as any;
-    w.__disk = { text: '', writes: 0, asked: 0 };
+    w.__disk = { text: '', writes: 0, asked: 0, modified: 1 };
     const handle = {
       name: 'plaque.vibecad',
-      getFile: async () => new File([w.__disk.text], 'plaque.vibecad'),
+      getFile: async () => new File([w.__disk.text], 'plaque.vibecad', { lastModified: w.__disk.modified }),
       createWritable: async () => {
         let next = '';
         return {
           write: async (d: Blob | string) => void (next = typeof d === 'string' ? d : await d.text()),
-          close: async () => void ((w.__disk.text = next), w.__disk.writes++),
+          close: async () => void ((w.__disk.text = next), w.__disk.writes++, w.__disk.modified++),
         };
       },
       queryPermission: async () => (w.__disk.asked > 0 ? 'granted' : 'prompt'),
@@ -216,4 +216,68 @@ test('un projet ouvert depuis le disque se réenregistre dans le même fichier (
   const disk = await page.evaluate(() => (window as any).__disk);
   expect(disk.asked).toBe(1);
   expect(disk.text).toContain('Plaque modifiée');
+});
+
+test('un fichier lié est relu après rechargement, et pas remplacé s’il a changé ailleurs', async ({ playwright, browserName }, testInfo) => {
+  test.skip(browserName !== 'chromium', 'File System Access : Chrome et Edge seulement.');
+  // Profil persistant : en navigation privée (contexte Playwright ordinaire), Chromium plante en
+  // relisant un accès à un fichier gardé dans IndexedDB.
+  const context = await playwright.chromium.launchPersistentContext(testInfo.outputPath('profil'));
+  const page = context.pages()[0] ?? (await context.newPage());
+  // Un vrai fichier (stockage privé du navigateur) tient lieu de fichier choisi sur le disque.
+  await page.addInitScript(() => {
+    const w = window as any;
+    const pick = async () => (await navigator.storage.getDirectory()).getFileHandle('robot.vibecad', { create: true });
+    w.showSaveFilePicker = pick;
+    w.showOpenFilePicker = async () => [await pick()];
+  });
+  const disk = (fn: 'read' | ['write', string, string]) =>
+    page.evaluate(async (fn) => {
+      const h = await (await navigator.storage.getDirectory()).getFileHandle('robot.vibecad');
+      const text = await (await h.getFile()).text();
+      if (fn === 'read') return text;
+      await new Promise((r) => setTimeout(r, 30)); // date de modification distincte
+      const out = await h.createWritable();
+      await out.write(text.replace(fn[1], fn[2]));
+      await out.close();
+      return text;
+    }, fn);
+  const rename = async (name: string) => {
+    await openFileMenu(page);
+    await page.getByRole('textbox', { name: 'Nom du projet' }).fill(name);
+    await page.getByRole('textbox', { name: 'Nom du projet' }).press('Enter');
+    await page.keyboard.press('Escape');
+  };
+  const reload = async () => {
+    await page.reload();
+    await page.waitForFunction(() => (window as any).vibecad?.store?.get().kernel.status === 'ready');
+  };
+
+  await openApp(page);
+  await buildPlateViaUi(page);
+  await rename('Plaque VibeCAD');
+  await page.keyboard.press('Control+Shift+s');
+  await expect(page.getByText(/Projet enregistré dans « robot.vibecad »/)).toBeVisible();
+
+  // Rechargement : le projet reste lié au fichier.
+  await reload();
+  await expect.poll(() => appState(page, (s) => s.project.file?.name ?? null)).toBe('robot.vibecad');
+  await expectVolume(page, PLATE_VOLUME);
+
+  // Modifié ailleurs (synchronisation, git pull) : sa version est relue au rechargement.
+  await disk(['write', '"Plaque VibeCAD"', '"Plaque du disque"']);
+  await reload();
+  await expect.poll(() => appState(page, (s) => s.doc.name)).toBe('Plaque du disque');
+  await expect(page.getByText(/« robot.vibecad » relu depuis le disque/)).toBeVisible();
+
+  // Modifié ailleurs pendant l'édition : Ctrl+S ne le remplace pas sans accord.
+  await disk(['write', '"Plaque du disque"', '"Plaque distante"']);
+  await rename('Plaque locale');
+  await page.keyboard.press('Control+s');
+  const toast = page.locator('.toast', { hasText: 'modifié en dehors de VibeCAD' });
+  await expect(toast).toBeVisible();
+  expect(await disk('read')).toContain('"Plaque distante"');
+  await toast.getByRole('button', { name: 'Remplacer' }).click();
+  await expect.poll(() => disk('read')).toContain('"Plaque locale"');
+  await context.close();
 });

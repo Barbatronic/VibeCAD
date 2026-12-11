@@ -9,6 +9,13 @@ const PATHS: Record<string, JSX.Element> = {
       <path d="M14 20h6" />
     </>
   ),
+  /** Lien : deux maillons (élément partagé). */
+  link: (
+    <>
+      <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L11.8 5.8" />
+      <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.4-1.4" />
+    </>
+  ),
   extrude: (
     <>
       <path d="M4 15.5l8 4 8-4" />

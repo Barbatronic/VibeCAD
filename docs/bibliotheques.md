@@ -6,8 +6,8 @@ ou dans un assemblage.
 
 ## Utilisation
 
-- **Ouvrir la fenêtre « Composants »** : bouton à côté du « + » de la section Pièces, menu Fichier
-  (logo) → Composants, ou, en mode Assembler, Insérer ▾ → Composant d'une bibliothèque.
+- **Ouvrir la fenêtre « Composants »** : bouton Importer à côté du « + » de la section Pièces →
+  Composant d'une bibliothèque, ou, en mode Assembler, Insérer ▾ → Composant d'une bibliothèque.
 - À gauche, les **collections** de chaque bibliothèque (Roulements, Moteurs…) ; en haut, une
   **recherche** (nom, description, mots-clés, sans tenir compte des accents) ; au centre, les
   vignettes avec l'encombrement, la matière et la masse.

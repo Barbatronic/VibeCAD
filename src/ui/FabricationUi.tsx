@@ -11,7 +11,7 @@ import { useAppState, useController } from './context';
 import { ToolGroup } from './ToolSectors';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { DrawingTitle, LaserItem, PrintSeries } from '../domain/model';
-import { variantDocument } from '../features/parameters';
+import { variantDocument, textParameterValue } from '../features/parameters';
 import { MARK_MIN_HEIGHT } from '../features/series-mark';
 import { sheetOf } from '../domain/material-sheets';
 import { Button, Callout, IconButton, ToolButton } from './components/controls';
@@ -144,7 +144,7 @@ function LaserSection() {
                   {data.mode === i.partId ? 'Cliquez une face…' : 'Face du contour'}
                 </Button>
                 {i.face ? (
-                  <button type="button" class="tl-link" onClick={() => setItem(i.partId, ({ face: _f, ...rest }) => rest, `Contour par défaut de « ${i.name} »`)}>
+                  <button type="button" class="tl-link" onClick={() => setItem(i.partId, ({ face: _f, faceNormal: _n, ...rest }) => rest, `Contour par défaut de « ${i.name} »`)}>
                     plus grande face
                   </button>
                 ) : (
@@ -451,7 +451,7 @@ function PrintItemPanel() {
             {data.picking ? 'Cliquez une face…' : 'Face du dessous'}
           </Button>
           {i.downFace ? (
-            <button type="button" class="tl-link" onClick={() => set({ downFace: undefined }, `Orientation d’origine de « ${data.name} »`)}>
+            <button type="button" class="tl-link" onClick={() => set({ downFace: undefined, downNormal: undefined }, `Orientation d’origine de « ${data.name} »`)}>
               orientation d’origine
             </button>
           ) : null}
@@ -561,7 +561,7 @@ function SeriesEditor(props: { partId: string; name: string; series: PrintSeries
           }}
         >
           {known ? null : <option value="">{series.parameter} (supprimé)</option>}
-          {params.map((p) => (
+          {params.filter((p) => textParameterValue(p.expression) === null).map((p) => (
             <option key={p.name} value={p.name}>
               {p.name}
             </option>

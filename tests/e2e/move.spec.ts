@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { appState, expectVolume, openApp, clickTool } from './helpers';
+import { appState, expectVolume, openApp, clickTool, historyList } from './helpers';
 
 const bbox = (page: import('@playwright/test').Page) => appState(page, (s) => s.display[s.doc.parts[0].id]?.result.analysis?.bbox);
 
@@ -26,5 +26,5 @@ test('déplacer : décaler puis faire pivoter la pièce d’un quart de tour', a
     return b ? [b.min.x, b.max.x, b.min.y, b.max.y].map((v: number) => Math.round(v)) : null;
   }).toEqual([15, 35, -10, 30]);
   await expectVolume(page, 8000 * 2);
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('Déplacement 1');
+  await expect((await historyList(page))).toContainText('Déplacement 1');
 });

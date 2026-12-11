@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, worldToScreen, clickTool } from './helpers';
+import { appState, buildPlateViaUi, expectVolume, openApp, PLATE_VOLUME, worldToScreen, clickTool, historyList, showLeftTab } from './helpers';
 
 test('barre de retour de l’historique : revenir après l’extrusion, y insérer un chanfrein, revenir à la fin', async ({ page }) => {
   await openApp(page);
   await buildPlateViaUi(page);
+  await showLeftTab(page, 'history');
   const bar = page.getByRole('slider', { name: 'Barre de retour' });
   await expect(bar).toBeVisible();
 
@@ -15,7 +16,7 @@ test('barre de retour de l’historique : revenir après l’extrusion, y insér
   }
   await expectVolume(page, 9000);
   await expect(bar).toHaveAttribute('aria-valuenow', '2');
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await expect(history.getByText('Non calculée', { exact: true })).toHaveCount(2);
   await page.screenshot({ path: 'tests/output/e2e-frise.png' });
 

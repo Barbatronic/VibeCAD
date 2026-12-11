@@ -106,35 +106,38 @@ test('la barre d’outils tient sur une ligne à 1440 px (pièces et esquisse)',
   expect(await oneLine()).toBe(true);
 });
 
-test('pièces et historique repliables : seuls la pièce et l’étape choisies restent visibles', async ({ page }) => {
+test('volet en onglets : un onglet à la fois, gardé d’un atelier à l’autre ; esquisses rangées sous leur étape', async ({ page }) => {
   await openApp(page);
   await buildPlateViaUi(page);
-  await page.click('#part-add');
-  await page.click('#part-add');
-  const rows = page.locator('.part-list .part-row');
-  await expect(rows).toHaveCount(3);
-  // Pièces repliées : seule la pièce active reste (la dernière ajoutée), le nombre total est indiqué.
-  await page.getByRole('button', { name: /^Pièces/ }).click();
-  await expect(rows).toHaveCount(1);
-  await expect(rows).toContainText('Pièce 3');
-  await expect(page.locator('.panel-header .count').first()).toHaveText('3');
-  await page.getByRole('button', { name: /^Pièces/ }).click();
-  await expect(rows).toHaveCount(3);
-  await page.locator('.part-select', { hasText: 'Pièce 1' }).click();
+  const tab = (name: string) => page.getByRole('tab', { name: new RegExp(`^${name}`) });
+  await expect(tab('Pièces')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.part-list')).toBeVisible();
+  await expect(page.locator('.history-list')).toHaveCount(0);
 
-  // Historique replié : la dernière étape, puis l'étape choisie.
-  const steps = page.getByRole('list', { name: /Étapes de construction/ }).getByRole('listitem');
-  await expect(steps).toHaveCount(4);
-  await page.getByRole('button', { name: /^Historique/ }).click();
-  await expect(steps).toHaveCount(1);
-  await expect(steps).toContainText('Poche 1');
-  await page.getByRole('button', { name: /^Historique/ }).click();
-  await page.locator('.feature-main', { hasText: 'Extrusion 1' }).click();
-  await page.getByRole('button', { name: /^Historique/ }).click();
-  await expect(steps).toHaveCount(1);
-  await expect(steps).toContainText('Extrusion 1');
-  // Le repli est gardé d'un atelier à l'autre.
+  // Historique : les esquisses sont rangées (repliées) sous l'étape qui s'en sert.
+  await tab('Historique').click();
+  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  await expect(page.locator('.part-list')).toHaveCount(0);
+  await expect(history.getByRole('listitem')).toHaveCount(2);
+  await expect(history.locator('.feature-main', { hasText: 'Esquisse 1' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Déplier : Esquisse 1' }).click();
+  await expect(history.locator('.nested-steps .feature-main', { hasText: 'Esquisse 1' })).toBeVisible();
+  await expect(history.getByRole('listitem')).toHaveCount(3);
+
+  // Une esquisse utilisée par deux étapes apparaît sous chacune, marquée comme partagée.
+  await history.locator('.feature-main', { hasText: 'Esquisse 1' }).click();
+  await page.click('#tool-extrude');
+  await expect(page.getByText('Aperçu à jour')).toBeVisible();
+  await page.getByRole('button', { name: 'Valider', exact: true }).click();
+  const closed = history.locator('.step-toggle[aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
+  await expect(history.locator('.feature-main', { hasText: 'Esquisse 1' })).toHaveCount(2);
+  await expect(history.locator('.shared-mark')).toHaveCount(2);
+
+  // Paramètres, puis l'onglet est gardé d'un atelier à l'autre.
+  await tab('Paramètres').click();
+  await expect(page.getByRole('button', { name: 'Ajouter un paramètre' })).toBeVisible();
   await page.click('#tab-assembly');
   await page.click('#tab-parts');
-  await expect(steps).toHaveCount(1);
+  await expect(tab('Paramètres')).toHaveAttribute('aria-selected', 'true');
 });

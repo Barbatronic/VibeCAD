@@ -4,7 +4,7 @@ import { addRectangle } from '../../src/sketch/model';
 import { solveSketch } from '../../src/sketch/solver';
 import { serializeDocument } from '../../src/io/native-format';
 import { buildPlateDocument, cornerEdge } from '../helpers/plate';
-import { appState, clickTool, finishSketch, openApp, session, sketchToScreen, worldToScreen as worldToScreenE2E } from './helpers';
+import { appState, clickTool, finishSketch, openApp, session, sketchToScreen, worldToScreen as worldToScreenE2E, historyList } from './helpers';
 
 async function load(page: Page, text: string) {
   await openApp(page);
@@ -18,7 +18,7 @@ test('copier une esquisse et la coller : même support dans la pièce, plan XY d
   await load(page, serializeDocument(doc));
   const [p1, p2] = await appState(page, (s) => s.doc.parts.map((p: any) => p.id));
   await page.evaluate((id) => (window as any).vibecad.controller.setActivePart(id), p1);
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   // Copier « Esquisse 2 » (le trou) : choisie dans l'historique (clic sur son nom), puis Ctrl+C.
   const row = history.locator('.feature-main', { hasText: 'Esquisse 2' });
   await row.click({ position: { x: 40, y: 12 } });
@@ -81,7 +81,7 @@ test('masquer et afficher les esquisses, les plans et les axes : une ligne, ou t
   const shown = () => page.evaluate(() => { const i = (window as any).vibecad.controller.viewport.input; return { sketches: i.sketches.length, planes: (i.datumPlanes ?? []).length }; });
   await expect.poll(shown).toEqual({ sketches: 2, planes: 1 });
   // Plan masqué sur sa ligne (œil), puis réaffiché.
-  const history = page.getByRole('list', { name: /Étapes de construction/ });
+  const history = await historyList(page);
   await history.getByRole('button', { name: `Masquer « ${plane.name} »` }).click();
   await expect.poll(shown).toEqual({ sketches: 2, planes: 0 });
   expect(await appState(page, (s) => s.doc.parts[0].features.at(-1).visible)).toBe(false);
@@ -277,5 +277,5 @@ test('révolution autour d’une arête de la pièce (« Autre axe… » puis cl
   await page.getByRole('button', { name: 'Valider', exact: true }).click();
   // Anneau autour de l'arête (axe X à z = 5, y = 0) : le solide monte jusqu'à z = 5 + 15.
   await expect.poll(() => appState(page, (s) => Math.round(s.display[s.doc.parts[0].id].result.analysis.bbox.max.z))).toBe(20);
-  await expect(page.getByRole('list', { name: /Étapes de construction/ })).toContainText('une arête de la pièce');
+  await expect((await historyList(page))).toContainText('une arête de la pièce');
 });

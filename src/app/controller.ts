@@ -71,7 +71,7 @@ import type { FeatureDraft, FieldUpdate } from '../features/panel-types';
 import { FEATURE_DEFINITIONS, featureDependencies } from '../features/registry';
 import { moveDefinition } from '../features/move/definition';
 import { servoTargetInSketch } from '../features/servo/definition';
-import { pickFaceReference } from '../features/sketch/support';
+import { pickFaceReference, pickPlanarFaceReference } from '../features/sketch/support';
 import type { GeometryClient } from '../geometry/client';
 import type { ExportPlacement, MeasureTarget, PartResult, VariantZone } from '../geometry/protocol';
 import type { VariantMark } from '../features/series-mark';
@@ -80,14 +80,15 @@ import { canonicalHistory, historyToFile, objectsComplete, packObjects, unpackOb
 import { addBranch, advanceBranch, commitDiff, commitOf, createVersion, deleteBranch, diffTrees, documentAt, documentOfTree, headOf, mergeBase, mergeState, mergeTrees, sameTree, switchBranch, treeAt, treeOf, type MergeSide } from '../io/versions';
 import { bytesToBase64, createStepResource, verifyResources } from '../io/resources';
 import { meshesToBinaryStl, STL_UNIT_NOTE } from '../io/stl';
-import { canonicalFrame, originPlaneFrame, type Frame3D } from '../math/frame';
+import { canonicalFrame, originPlaneFrame, signedDistanceToFrame, type Frame3D } from '../math/frame';
 import { distance3 } from '../math/vec';
 import { AutosaveScheduler } from '../persistence/autosave';
-import { isQuotaError, requestPersistentStorage, type ProjectStore } from '../persistence/db';
+import { isQuotaError, requestPersistentStorage, type ProjectRecord, type ProjectStore } from '../persistence/db';
 import { ensureWritable, pickFile, pickFolder, pickFileWithHandle, readFileBytes, readGrayImage, renderSvgGray, safeFileName, saveFile, type SaveTarget } from '../persistence/files';
+import { diskState, fileLinkKey, fileReadable, fileStamp, modifiedOutside, type FileLink } from '../persistence/file-link';
 import { importSvgShape } from '../io/svg-import';
 import type { StampShape } from '../sketch/stamp';
-import { chooseStamp, createSession, selectedStamp, setStampOptions, setPixelSize, setProjectable, setTool, type ProjectableCurve, type ProjectableFace, type SketchSession } from '../sketch/session';
+import { addProjected, chooseStamp, createSession, selectedStamp, setStampOptions, setPixelSize, setProjectable, setTool, type ProjectableCurve, type ProjectableFace, type SketchSession } from '../sketch/session';
 import type { AdviceAction } from './advice';
 import type { SectionPlane } from '../geometry/protocol';
 import type { MeshData } from '../geometry/kernel';
@@ -101,10 +102,10 @@ import { add3, cross3, dot3, normalize3, scale3, sub3, type Vec3 } from '../math
 import { projectableGeometry, type ProjectableGeometry } from './projection';
 import { externalParts } from '../features/sketch/definition';
 import { DISPLAY_STYLES, type DisplayStyle } from '../viewport/part-meshes';
-import { importProjectAsSubassembly } from '../io/import-subassembly';
+import { importProject, importProjectAsSubassembly } from '../io/import-subassembly';
 import { addSubassembly, addSubassemblyInstance, closedDocument, openSubassembly, removeSubassembly, renameSubassembly, subassemblyContains, subassemblyContent, subassemblyList, subassemblyUses } from '../domain/subassemblies';
 import { amsSlots, fabricationSettings, formatSeriesValue, newLaserMaterial, newPlate, printableParts, printLayout, selectedPlate, seriesMark, seriesValues, variantKey, type PrintLayout } from './fabrication';
-import { findPlanarFace, laserLayout, optimizedPlacements, type LaserLayout } from './laser';
+import { findPlanarFace, laserLayout, optimizedPlacements, placementWarnings, type LaserLayout } from './laser';
 import { partEngravings, type Engraving } from './engravings';
 import { toDxf, toSvg, type VectorDocument } from '../io/vector';
 import { billOfMaterials, bomCsv, DEFAULT_DIMENSIONS, technicalDrawing, templatePages, viewFromLines, VIEW_ORDER, VIEWS, type Bom, type DrawingLayout, type ProjectedView, type ViewName } from './drawings';
@@ -112,7 +113,7 @@ import { drawingsToPdf, drawingToDxf, drawingToSvg, type DrawingPage } from '../
 import { activeCount, insertionPoint, isRolledBack, normalizeRollback, rolledBackDocument, withRollbackAt } from './rollback';
 import type { Projection, StandardView } from '../viewport/camera-rig';
 import type { AssemblyDragEvent, ModelPick, Viewport } from '../viewport/viewport';
-import { activePart, exportAvailability, lockedReason, measureAvailability, partLocked, sketchAvailability, suggestedSketch, toolAvailability } from './availability';
+import { activePart, exportAvailability, lockedReason, measureAvailability, partLocked, planarFaceSelected, sketchAvailability, suggestedSketch, toolAvailability } from './availability';
 import { blendIndexFromFacePick, edgeRefFromPick, faceEdgeRefs, toggleEdge, toggleFaceEdges } from './edges';
 import type { Store } from './store';
 import { fastenerColor, fastenerForHole, fastenerMesh, holeFromPick, holeOf, placeFasteners, sizeFitsHole, type FastenerPlacement } from './fasteners';
@@ -132,6 +133,7 @@ import { bakedPose, emptyTimeline, frameTimes, isAnimated, moveKey, putKey, remo
 import { axisValues, checkPoints, cIdentifier, forwardOrder, invertLaw, lawCsv, lawHeader, lawPoint, type LawLabel } from './control-law';
 import { massOf, partMaterial, partMaterialId } from '../domain/part-material';
 import { createId, nextLocalId } from '../domain/ids';
+import { fileNameFromUrl, OPEN_PARAM, projectFileUrl } from './open-link';
 import { engraveSteps, paintFace } from '../domain/paint';
 import { assignSheet, catalogueText, engraveColors, importSheetsFor, pruneSheets, setEngraveColor, setPaint, sheetOf, STARTER_MATERIALS, readCatalogue, removeSheet, sheetProblems, toSheet, updateSheet, type MaterialSheet } from '../domain/material-sheets';
 import { activeContext, CONTEXT_PREFIX, contextOf, frameInFrame, syncContexts } from './assembly-context';
@@ -273,7 +275,9 @@ export class AppController {
       .catch((err: Error) => {
         this.set({ kernel: { status: 'error', message: err.message } });
       });
-    await this.restoreLastSession();
+    // Lien d'ouverture (?open=adresse) : le projet en ligne remplace la reprise de la dernière session.
+    const linked = takeOpenParam();
+    if (!linked || !(await this.openFromLink(linked))) await this.restoreLastSession();
     if (this.deps.projects) void requestPersistentStorage();
     const mascot = await this.deps.projects?.getSetting<{ hidden?: boolean; collapsed?: boolean }>('mascot').catch(() => undefined);
     if (mascot) this.set({ mascot: { ...this.state.mascot, hidden: mascot.hidden ?? true, collapsed: !!mascot.collapsed } });
@@ -588,12 +592,21 @@ export class AppController {
 
   /** Insère la pièce dans l'assemblage dès que son volume est calculé. */
   private async insertWhenComputed(partId: Id, timeout = 30_000): Promise<void> {
-    const start = Date.now();
-    while (Date.now() - start < timeout) {
-      if ((this.state.display[partId]?.result.analysis?.solidCount ?? 0) > 0) return this.insertInstance(partId);
-      await new Promise((r) => setTimeout(r, 100));
+    // La pose d'office (`placeMissingParts`) laisse cette pièce de côté : sinon elle serait posée deux fois.
+    this.insertPending.add(partId);
+    try {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        if ((this.state.display[partId]?.result.analysis?.solidCount ?? 0) > 0) return this.insertInstance(partId);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    } finally {
+      this.insertPending.delete(partId);
     }
   }
+
+  /** Pièces dont l'insertion dans l'assemblage attend la fin de leur calcul. */
+  private readonly insertPending = new Set<Id>();
 
   // ----- Collisions de l'assemblage
 
@@ -810,7 +823,7 @@ export class AppController {
       }
       if (lastId) {
         const project = await store.getProject(lastId);
-        if (project) this.loadFromText(project.text, { savedAt: project.savedAt, dirty: false });
+        if (project) await this.loadStored(project);
       }
     } catch {
       this.patchProject({ storageAvailable: false });
@@ -823,7 +836,7 @@ export class AppController {
     const rec = await this.deps.projects.getAutosave(d.autosave.projectId);
     this.set({ dialog: null });
     if (rec) {
-      this.loadFromText(rec.text, { savedAt: d.savedAt, dirty: true });
+      this.loadFromText(rec.text, { savedAt: d.savedAt, dirty: true, file: await this.linkedTarget(rec.projectId) });
       this.toast('success', 'Travail récupéré. Pensez à l’enregistrer.');
     }
   }
@@ -834,7 +847,7 @@ export class AppController {
     const project = await this.deps.projects.getProject(d.autosave.projectId);
     await this.deps.projects.deleteAutosave(d.autosave.projectId);
     this.set({ dialog: null });
-    if (project) this.loadFromText(project.text, { savedAt: project.savedAt, dirty: false });
+    if (project) await this.loadStored(project);
   }
 
   async discardRecovery(): Promise<void> {
@@ -920,13 +933,13 @@ export class AppController {
     this.afterChange();
   }
 
-  private loadFromText(text: string, meta: { savedAt: string | null; dirty: boolean; file?: SaveTarget }): boolean {
+  private loadFromText(text: string, meta: { savedAt: string | null; dirty: boolean; file?: SaveTarget }, adjust?: (doc: CadDocument) => CadDocument): boolean {
     const parsed = parseNativeFile(text);
     if (!parsed.ok) {
       this.set({ dialog: { kind: 'problem', title: 'Impossible d’ouvrir ce projet', message: parsed.error, details: parsed.details } });
       return false;
     }
-    this.loadDocument(parsed.doc, { ...meta, versions: parsed.history });
+    this.loadDocument(adjust ? adjust(parsed.doc) : parsed.doc, { ...meta, versions: parsed.history });
     if (parsed.migratedFrom !== null) this.toast('info', `Projet converti depuis le format ${parsed.migratedFrom}. Enregistrez-le pour garder la nouvelle version.`);
     if (parsed.warnings.length > 0) this.toast('info', `Le projet a été ouvert avec ${parsed.warnings.length} avertissement(s).`, { detail: parsed.warnings.join('\n') });
     void verifyResources(parsed.doc.resources).then((altered) => {
@@ -1940,6 +1953,21 @@ export class AppController {
     if (!avail.ok) return this.explain(avail.reason);
     const def = FEATURE_DEFINITIONS[type] as unknown as FeatureDefinition;
     const tool = def.tool!;
+    const fromFace = this.faceSketch(type);
+    if (fromFace) {
+      const { part, frame, sketch } = fromFace;
+      const bbox = this.state.display[part.id]?.result.analysis?.bbox ?? null;
+      let feature = tool.create(this.state.doc, part, { kind: 'sketch', sketchId: sketch.id }, { sketchFrame: frame, partBounds: bbox });
+      // Face poussée : une poche traversante retirerait toute la matière sous la face ; elle
+      // descend de la moitié de l'épaisseur de la pièce sous la face.
+      if (feature.type === 'pocket' && bbox) {
+        let depth = 0;
+        for (const x of [bbox.min.x, bbox.max.x]) for (const y of [bbox.min.y, bbox.max.y]) for (const z of [bbox.min.z, bbox.max.z]) depth = Math.max(depth, -signedDistanceToFrame(frame, { x, y, z }));
+        feature = { ...feature, params: { ...feature.params, extent: { kind: 'distance', distance: Math.max(1, Math.round(depth / 2)) }, direction: 'default' } };
+      }
+      this.openDraft({ partId: part.id, isNew: true, feature, fields: tool.initialFields(feature), errors: {}, extra: [sketch] });
+      return;
+    }
     const sel = this.state.selection;
     const part = (sel && findPart(this.state.doc, sel.partId)) || activePart(this.state)!;
     const result = this.state.display[part.id]?.result;
@@ -1973,6 +2001,32 @@ export class AppController {
       if (target) feature = { ...feature, params: { ...feature.params, target } };
     }
     this.openDraft({ partId: part.id, isNew: true, feature, fields: tool.initialFields(feature), errors: {} });
+  }
+
+  /**
+   * Extrusion ou poche lancée avec une face plane sélectionnée : esquisse posée sur la face, qui
+   * reprend toutes ses arêtes comme contour (elles suivent la pièce). Elle n'entre dans le projet
+   * qu'avec l'opération (voir `FeatureDraft.extra`).
+   */
+  private faceSketch(type: FeatureType): { part: Part; frame: Frame3D; sketch: SketchFeature } | null {
+    if (type !== 'extrude' && type !== 'pocket') return null;
+    const sel = this.state.selection;
+    if (sel?.kind !== 'face' || !planarFaceSelected(this.state)) return null;
+    const part = findPart(this.state.doc, sel.partId);
+    const mesh = this.state.display[sel.partId]?.mesh;
+    const face = mesh?.faces[sel.index];
+    if (!part || !mesh || !face?.plane || partLocked(part)) return null;
+    const ref = pickFaceReference(face.tags, part);
+    if (!ref) return null;
+    const frame = canonicalFrame(face.plane.origin, face.plane.normal);
+    const base = makeSketchFeature(this.state.doc, part, { kind: 'face', ref });
+    const geometry = projectableGeometry(mesh, frame, part, base.id);
+    const outline = geometry.faces.find((f) => f.index === sel.index);
+    if (!outline || outline.skipped > 0) return null;
+    const params = outline.curves.map((i) => geometry.curves[i]!).reduce(addProjected, base.params);
+    // Arêtes reprises comptées dans le contour (elles sont de construction par défaut).
+    const entities = params.entities.map((e): SketchEntity => (e.type !== 'point' && e.type !== 'text' && e.type !== 'stamp' && e.reference ? ({ ...e, construction: false } as SketchEntity) : e));
+    return { part, frame, sketch: { ...base, params: { ...params, entities } } };
   }
 
   /** Maillage affiché d'une pièce (l'aperçu pendant l'édition d'une opération). */
@@ -2274,7 +2328,15 @@ export class AppController {
     // Image en cours d'ajout : son fichier rejoint le projet avec l'étape.
     const pending = this.state.pendingImage;
     const base = pending && draft.feature.type === 'image' && draft.feature.params.resourceId === pending.id ? addResource(this.state.doc, pending) : this.state.doc;
-    return draft.isNew ? this.insertAtMarker(base, draft.partId, draft.feature) : replaceFeature(base, draft.feature);
+    if (!draft.isNew) return replaceFeature(base, draft.feature);
+    // Étapes créées avec l'opération : seulement celles dont elle se sert encore.
+    const uses = new Set(featureDependencies(draft.feature));
+    const extra = (draft.extra ?? []).filter((f) => uses.has(f.id));
+    if (extra.length === 0) return this.insertAtMarker(base, draft.partId, draft.feature);
+    let doc = this.insertAtMarker(base, draft.partId, extra[0]!);
+    const chain = [...extra, draft.feature];
+    for (let i = 1; i < chain.length; i++) doc = insertFeatureAfter(doc, draft.partId, chain[i - 1]!.id, chain[i]!);
+    return doc;
   }
 
   /**
@@ -2587,6 +2649,7 @@ export class AppController {
     else if (d.action === 'open-project' && d.payload) void this.openProject(d.payload, true);
     else if (d.action === 'open-draft' && d.payload) void this.openAutosaveDraft(d.payload, true);
     else if (d.action === 'open-file') void this.openFile(true);
+    else if (d.action === 'open-link' && d.payload) void this.openFromLink(d.payload, true);
   }
 
   newProject(force = false): void {
@@ -2610,7 +2673,7 @@ export class AppController {
     if (!force && id !== this.state.doc.id && this.guardUnsaved('open-project', id)) return;
     const rec = await this.deps.projects?.getProject(id);
     if (!rec) return this.toast('error', 'Ce projet est introuvable dans le navigateur.');
-    if (this.loadFromText(rec.text, { savedAt: rec.savedAt, dirty: false })) this.toast('success', `Projet « ${rec.name} » ouvert.`);
+    if (await this.loadStored(rec, true)) this.toast('success', `Projet « ${rec.name} » ouvert.`);
   }
 
   async openAutosaveDraft(projectId: Id, force = false): Promise<void> {
@@ -2618,11 +2681,113 @@ export class AppController {
     const rec = await this.deps.projects?.getAutosave(projectId);
     if (!rec) return;
     const saved = await this.deps.projects?.getProject(projectId);
-    if (this.loadFromText(rec.text, { savedAt: saved?.savedAt ?? null, dirty: true })) this.toast('success', 'Brouillon récupéré. Pensez à l’enregistrer.');
+    if (this.loadFromText(rec.text, { savedAt: saved?.savedAt ?? null, dirty: true, file: await this.linkedTarget(projectId) })) this.toast('success', 'Brouillon récupéré. Pensez à l’enregistrer.');
+  }
+
+  /**
+   * Ouvre un projet publié en ligne (lien d'ouverture, dépôt GitHub public). Il n'est pas enregistré
+   * dans le navigateur tant que l'utilisateur ne l'enregistre pas ; si une copie du même projet y
+   * existe déjà, il reçoit un nouvel identifiant pour que Ctrl+S ne la remplace pas.
+   */
+  async openFromLink(source: string, force = false): Promise<boolean> {
+    const url = projectFileUrl(source);
+    const name = fileNameFromUrl(url ?? source);
+    if (!url) {
+      this.set({ dialog: { kind: 'problem', title: 'Impossible d’ouvrir ce lien', message: 'Adresse non reconnue : indiquez l’adresse https d’un fichier .vibecad (par exemple https://github.com/compte/dépôt/blob/main/projet.vibecad).', details: [source] } });
+      return false;
+    }
+    if (!force && this.guardUnsaved('open-link', source)) return false;
+    let text: string;
+    try {
+      const res = await fetch(url, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(res.status === 404 ? 'Fichier introuvable (dépôt privé, branche ou chemin erroné).' : `Réponse du serveur : ${res.status} ${res.statusText}`);
+      text = await res.text();
+    } catch (err) {
+      const message = err instanceof TypeError ? 'Téléchargement impossible : pas de connexion, ou le site n’autorise pas la lecture depuis une autre page.' : (err as Error).message;
+      this.set({ dialog: { kind: 'problem', title: `Impossible d’ouvrir « ${name} »`, message, details: [url] } });
+      return false;
+    }
+    const existing = new Set((await this.deps.projects?.listProjects().catch(() => []))?.map((p) => p.id) ?? []);
+    const adjust = (doc: CadDocument) => (existing.has(doc.id) ? { ...doc, id: createId('doc', existing) } : doc);
+    if (!this.loadFromText(text, { savedAt: null, dirty: false, file: { name } }, adjust)) return false;
+    this.set({ dialog: null });
+    this.toast('success', `« ${name} » ouvert depuis le lien.`);
+    return true;
+  }
+
+  /** Fichier lié au projet du navigateur (Chrome, Edge), s'il y en a un. */
+  private async fileLink(projectId: Id): Promise<FileLink | null> {
+    const link = await this.deps.projects?.getSetting<FileLink | null>(fileLinkKey(projectId)).catch(() => null);
+    return link?.handle ? link : null;
+  }
+
+  private async linkedTarget(projectId: Id): Promise<SaveTarget | undefined> {
+    const link = await this.fileLink(projectId);
+    return link ? { name: link.name, handle: link.handle, stamp: link.stamp } : undefined;
+  }
+
+  /**
+   * Ouvre un projet du navigateur. S'il est lié à un fichier, c'est le fichier qui fait foi : sa
+   * version est relue s'il a changé ailleurs (synchronisation cloud, git pull), et Ctrl+S y écrit.
+   */
+  private async loadStored(rec: ProjectRecord, interactive = false): Promise<boolean> {
+    const link = await this.fileLink(rec.id);
+    const stored = (file?: SaveTarget) => this.loadFromText(rec.text, { savedAt: rec.savedAt, dirty: false, file });
+    if (!link) return stored();
+    const target: SaveTarget = { name: link.name, handle: link.handle, stamp: link.stamp };
+    // Après un rechargement, le navigateur peut redemander l'accès : il faut alors un geste (clic).
+    if (!(await fileReadable(link.handle, interactive))) {
+      if (!stored(target)) return false;
+      this.toast('info', `Accès à « ${link.name} » à confirmer.`, { actionLabel: 'Relire', action: () => void this.rereadLinkedFile() });
+      return true;
+    }
+    const disk = await diskState(link, rec.savedAt);
+    if (disk.kind === 'changed') return this.loadDiskVersion(disk.file, target);
+    if (disk.kind === 'missing') {
+      if (!stored()) return false;
+      this.toast('info', `« ${link.name} » introuvable : copie du navigateur ouverte.`);
+      return true;
+    }
+    if (!stored(target)) return false;
+    if (disk.kind === 'conflict') this.warnConflict(disk.file, target);
+    return true;
+  }
+
+  /** Relit le fichier lié après confirmation de l'accès (bouton « Relire »). */
+  async rereadLinkedFile(): Promise<void> {
+    const file = this.state.project.file;
+    const id = this.state.doc.id;
+    if (!file?.handle || !(await fileReadable(file.handle, true))) return;
+    const [rec, link] = await Promise.all([this.deps.projects?.getProject(id), this.fileLink(id)]);
+    if (!rec || !link) return;
+    const disk = await diskState(link, rec.savedAt);
+    if (disk.kind === 'same') return this.toast('success', `« ${file.name} » est à jour.`);
+    if (disk.kind === 'missing') return this.toast('info', `« ${file.name} » introuvable.`);
+    // Modifié depuis l'ouverture : la version du fichier ne remplace pas ce travail sans accord.
+    if (disk.kind === 'conflict' || this.state.revision !== this.state.project.savedRevision) return this.warnConflict(disk.file, file);
+    await this.loadDiskVersion(disk.file, file);
+  }
+
+  private warnConflict(disk: File, target: SaveTarget): void {
+    this.toast('info', `« ${target.name} » a aussi été modifié en dehors de VibeCAD.`, {
+      detail: 'La copie du navigateur est ouverte. Ctrl+S demandera avant de remplacer le fichier.',
+      actionLabel: 'Ouvrir le fichier',
+      action: () => void this.loadDiskVersion(disk, target),
+    });
+  }
+
+  /** Ouvre la version du fichier sur le disque et la reporte dans le navigateur. */
+  private async loadDiskVersion(disk: File, target: SaveTarget): Promise<boolean> {
+    const text = await disk.text();
+    if (!this.loadFromText(text, { savedAt: new Date(disk.lastModified).toISOString(), dirty: false, file: { ...target, stamp: disk.lastModified } })) return false;
+    await this.save({ silent: true, browserOnly: true });
+    this.toast('info', `« ${target.name} » relu depuis le disque.`);
+    return true;
   }
 
   async deleteProject(id: Id): Promise<void> {
     await this.deps.projects?.deleteProject(id);
+    await this.deps.projects?.setSetting(fileLinkKey(id), null).catch(() => undefined);
     await this.showOpenDialog();
   }
 
@@ -2641,7 +2806,7 @@ export class AppController {
     }
     const text = await file.text();
     // Un .json n'est pas réécrit : Ctrl+S demandera où enregistrer le projet.
-    const target: SaveTarget = handle && file.name.toLowerCase().endsWith(NATIVE_EXTENSION) ? { name: file.name, handle } : { name: file.name };
+    const target: SaveTarget = handle && file.name.toLowerCase().endsWith(NATIVE_EXTENSION) ? { name: file.name, handle, stamp: file.lastModified } : { name: file.name };
     if (this.loadFromText(text, { savedAt: new Date(file.lastModified || Date.now()).toISOString(), dirty: false, file: target })) {
       // Le projet ouvert rejoint la liste « Mes projets » du navigateur.
       await this.save({ silent: true, browserOnly: true });
@@ -2653,8 +2818,8 @@ export class AppController {
    * Enregistre dans le navigateur et, si le projet vient d'un fichier dont le navigateur donne
    * l'accès (Chrome, Edge), dans ce fichier. `browserOnly` : le fichier est déjà à jour.
    */
-  async save(options: { silent?: boolean; browserOnly?: boolean } = {}): Promise<boolean> {
-    const { silent = false, browserOnly = false } = options;
+  async save(options: { silent?: boolean; browserOnly?: boolean; overwrite?: boolean } = {}): Promise<boolean> {
+    const { silent = false, browserOnly = false, overwrite = false } = options;
     const s = this.state;
     const savedAt = new Date().toISOString();
     const text = this.projectText({ ...s.doc, modifiedAt: savedAt }, savedAt);
@@ -2668,6 +2833,8 @@ export class AppController {
     let fileError: string | null = null;
     const writable = handle ? await ensureWritable(handle).catch((err: Error) => ((fileError = err.message), false)) : false;
     if (handle && !writable) fileError ??= 'Autorisation d’écriture refusée.';
+    // Fichier modifié ailleurs depuis la dernière lecture (synchronisation, git pull) : pas remplacé sans accord.
+    const changedOutside = !!(handle && writable && file && !overwrite && (await modifiedOutside(file)));
     try {
       await this.deps.projects.putProject({ id: s.doc.id, name: s.doc.name, savedAt, text, size: text.length });
       await this.deps.projects.setSetting('lastProjectId', s.doc.id);
@@ -2681,16 +2848,35 @@ export class AppController {
       );
       return false;
     }
-    if (handle && writable && file) {
+    let synced = browserOnly && !!file?.handle;
+    if (handle && writable && file && !changedOutside) {
       try {
         await saveFile(new Blob([text], { type: NATIVE_MIME }), file.name, { description: 'Projet VibeCAD', mime: NATIVE_MIME, extension: NATIVE_EXTENSION, reuse: file });
+        synced = true;
       } catch (err) {
         fileError = (err as Error).message;
       }
     }
     this.autosave?.cancel();
     await this.deps.projects.deleteAutosave(s.doc.id).catch(() => undefined);
-    this.patchProject({ savedAt, savedRevision: s.revision, autosave: { kind: 'idle' } });
+    // Fichier à jour : son accès est gardé avec le projet, pour le relire et y réenregistrer après un rechargement.
+    const syncedFile = synced && file?.handle ? { ...file, stamp: await fileStamp(file.handle) } : null;
+    if (syncedFile) {
+      const link: FileLink = { name: syncedFile.name, handle: syncedFile.handle!, stamp: syncedFile.stamp, savedAt };
+      await this.deps.projects.setSetting(fileLinkKey(s.doc.id), link).catch(() => undefined);
+    } else if (file && !file.handle) {
+      // Enregistré ailleurs (téléchargement) : l'ancien fichier n'est plus celui du projet.
+      await this.deps.projects.setSetting(fileLinkKey(s.doc.id), null).catch(() => undefined);
+    }
+    this.patchProject({ savedAt, savedRevision: s.revision, autosave: { kind: 'idle' }, ...(syncedFile ? { file: syncedFile } : {}) });
+    if (changedOutside && file) {
+      this.toast('error', `« ${file.name} » a été modifié en dehors de VibeCAD : il n’a pas été remplacé.`, {
+        detail: 'Projet enregistré dans le navigateur. Rouvrez le fichier pour voir sa version, ou remplacez-le par celle-ci.',
+        actionLabel: 'Remplacer',
+        action: () => void this.save({ overwrite: true }),
+      });
+      return true;
+    }
     if (fileError && file) {
       this.toast('error', `Projet enregistré dans le navigateur, mais « ${file.name} » n’a pas pu être modifié.`, { detail: fileError });
       return true;
@@ -3555,7 +3741,7 @@ export class AppController {
     if (s.doc.editingSubassembly) return false;
     const placed = new Set<Id>();
     for (const a of [s.doc.assembly, ...(s.doc.subassemblies ?? [])]) for (const i of a?.instances ?? []) if (i.partId) placed.add(i.partId);
-    const missing = s.doc.parts.filter((p) => !placed.has(p.id) && (s.display[p.id]?.result.analysis?.solidCount ?? 0) > 0);
+    const missing = s.doc.parts.filter((p) => !placed.has(p.id) && !this.insertPending.has(p.id) && (s.display[p.id]?.result.analysis?.solidCount ?? 0) > 0);
     if (missing.length === 0) return false;
     const existing = s.doc.assembly?.instances.length ?? 0;
     let doc = s.doc;
@@ -4540,15 +4726,24 @@ export class AppController {
   /** Disposition actuelle des pièces à découper au laser. */
   laserLayout(): LaserLayout {
     const s = this.state;
+    // La disposition ne dépend que du projet et des maillages. L'atelier la demande à chaque rendu,
+    // depuis plusieurs composants, et l'imbrication autour de pièces placées à la main coûte cher
+    // sur des pièces très ajourées : on garde le dernier calcul tant que rien de cela n'a changé.
+    const memo = this.laserLayoutMemo;
+    if (memo && memo.doc === s.doc && memo.display === s.display) return memo.layout;
     // Tôle pliée : on découpe son développé (la tôle à plat), avec ses lignes de pli.
-    return laserLayout(
+    const layout = laserLayout(
       this.fabrication().laser,
       s.doc.parts,
       (id) => s.display[id]?.result.flat?.mesh ?? s.display[id]?.mesh,
       (id) => s.display[id]?.result.flat?.bends.flatMap((b) => b.lines.map((l) => ({ point: l.point, dir: l.dir, angle: b.angle }))),
       (id) => this.engravingsOf(id),
     );
+    this.laserLayoutMemo = { doc: s.doc, display: s.display, layout };
+    return layout;
   }
+
+  private laserLayoutMemo: { doc: CadDocument; display: AppState['display']; layout: LaserLayout } | null = null;
 
   /** Dessins des opérations Gravure d'une pièce, en 3D (pas sur une tôle dépliée). */
   private engravingsOf(partId: Id): Engraving[] {
@@ -4636,6 +4831,9 @@ export class AppController {
     const layout = this.laserLayout();
     const groups = layout.materials.filter((g) => g.placed.length > 0 && (!materialId || g.material.id === materialId));
     if (groups.length === 0) return this.explain('Aucune pièce à découper : indiquez au moins un exemplaire.');
+    // Pièces hors de leur plaque ou qui se chevauchent : l'export se fait quand même (la planche réelle
+    // peut être plus grande, le chevauchement voulu), avec un rappel des pièces concernées.
+    const problems = groups.flatMap((g) => placementWarnings(g.placed, g.material));
     const mime = format === 'svg' ? 'image/svg+xml' : 'application/dxf';
     try {
       for (const g of groups) {
@@ -4654,6 +4852,7 @@ export class AppController {
           );
         }
       }
+      if (problems.length) this.toast('info', problems.join(' '));
     } catch (err) {
       this.toast('error', 'L’export a échoué.', { detail: (err as Error).message });
     }
@@ -4959,8 +5158,8 @@ export class AppController {
       s.doc.parts.filter((p) => this.hasSolid(p.id)),
       (id) => s.display[id]?.mesh,
       (id, mesh) => {
-        const ref = laser.find((i) => i.partId === id)?.face;
-        return ref ? findPlanarFace(mesh, ref) : -1;
+        const item = laser.find((i) => i.partId === id);
+        return item?.face ? findPlanarFace(mesh, item.face, item.faceNormal) : -1;
       },
     );
     for (const w of res.warnings) this.toast('info', w);
@@ -5115,9 +5314,10 @@ export class AppController {
   /** Série d'essais par défaut : le premier paramètre, ± 0,2 par pas de 0,1 autour de sa valeur. */
   defaultPrintSeries(): PrintSeries | null {
     const params = this.state.doc.parameters ?? [];
-    const first = params[0];
+    const { values, texts } = resolveParameters(params);
+    const first = params.find((p) => !texts.has(p.name.toLowerCase()));
     if (!first) return null;
-    const center = resolveParameters(params).values.get(first.name.toLowerCase()) ?? 0;
+    const center = values.get(first.name.toLowerCase()) ?? 0;
     return { parameter: first.name, mode: 'around', center, delta: 0.2, step: 0.1 };
   }
 
@@ -5158,12 +5358,14 @@ export class AppController {
     // Plateau : la face cliquée est celle du maillage affiché (une version d'essai a ses propres faces).
     const copy = Number(pick.partId.split(':')[2] ?? 0);
     const shown = this.state.fabricationTab === 'print' ? this.printLayout().placements.find((p) => p.partId === partId && p.copy === copy)?.mesh : undefined;
-    const face = (shown ?? this.state.display[partId]?.mesh)?.faces[pick.index];
-    if (!part || !face) return;
+    const faces = (shown ?? this.state.display[partId]?.mesh)?.faces;
+    const face = faces?.[pick.index];
+    if (!part || !faces || !face) return;
     if (!face.plane && mode.purpose !== 'zone') return this.explain('Choisissez une face plate.');
-    const ref = pickFaceReference(face.tags, part);
+    // Une étiquette qui ne désigne que des faces de ce sens : la pièce se pose bien sur la face cliquée.
+    const ref = pickPlanarFaceReference(faces, pick.index, part);
     if (!ref) return;
-    if (mode.purpose === 'print') this.updatePrintItem(partId, { downFace: ref }, `Poser « ${part.name} » sur une autre face`);
+    if (mode.purpose === 'print') this.updatePrintItem(partId, { downFace: ref, downNormal: face.plane ? { ...face.plane.normal } : undefined }, `Poser « ${part.name} » sur une autre face`);
     else if (mode.purpose === 'mark') {
       const series = this.currentPlate().items.find((i) => i.partId === partId)?.series;
       if (series) this.setPrintSeries(partId, { ...series, mark: { height: series.mark?.height ?? 5, depth: series.mark?.depth ?? 0.4, face: ref } });
@@ -5172,7 +5374,7 @@ export class AppController {
       if (series) this.setPrintSeries(partId, { ...series, zone: { face: ref, margin: series.zone?.margin ?? 3 } });
     } else
       this.updateFabrication(
-        (f) => ({ ...f, laser: { ...f.laser, items: f.laser.items.map((i) => (i.partId === partId ? { ...i, face: ref } : i)) } }),
+        (f) => ({ ...f, laser: { ...f.laser, items: f.laser.items.map((i) => (i.partId === partId ? { ...i, face: ref, ...(face.plane ? { faceNormal: { ...face.plane.normal } } : {}) } : i)) } }),
         `Contour de découpe de « ${part.name} »`,
       );
     this.set({ mode: model });
@@ -5278,6 +5480,46 @@ export class AppController {
     this.toast('success', `« ${r.name} » est maintenant un sous-assemblage (${r.parts} pièce${r.parts > 1 ? 's' : ''} ajoutée${r.parts > 1 ? 's' : ''}) : insérez-le avec « Insérer ▾ ».`, r.warnings.length ? { detail: r.warnings.join('\n') } : {});
   }
 
+  /**
+   * Importe un autre projet `.vibecad` dans celui-ci (menu Fichier) : une pièce seule arrive comme
+   * une pièce ; plusieurs pièces forment un ensemble au nom du projet, posé dans l'assemblage.
+   */
+  async importProjectFile(): Promise<void> {
+    if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
+    const file = await pickFile(`${NATIVE_EXTENSION},application/json`);
+    if (!file) return;
+    // Projet tout neuf : sa pièce vide de départ laisse la place au projet importé.
+    let base = this.state.doc;
+    const lone = base.parts.length === 1 ? base.parts[0]! : null;
+    if (lone && lone.features.length === 0 && !base.assembly?.instances.length && !base.subassemblies?.length) base = { ...base, parts: [] };
+    const r = importProject(base, await file.text(), file.name);
+    if (!r.ok) return this.set({ dialog: { kind: 'problem', title: 'Import impossible', message: r.error, details: [] } });
+    const detail = r.warnings.length ? { detail: r.warnings.join('\n') } : {};
+    // Une pièce seule : posée d'office dans l'assemblage une fois calculée, là où elle a été dessinée.
+    if (r.kind === 'part') {
+      this.fitPending = true;
+      this.commit(r.doc, `Importer « ${r.name} »`, { activePartId: r.partId, selection: { kind: 'part', partId: r.partId } });
+      return this.toast('success', `« ${r.name} » ajouté au projet.`, detail);
+    }
+    // Ensemble : à l'origine dans un assemblage vide, sinon à droite de ce qui est déjà posé.
+    const first = !r.doc.assembly?.instances.length;
+    const placed = addSubassemblyInstance(r.doc, r.subassemblyId, first ? { x: 0, y: 0, z: 0 } : { x: this.freeAssemblyX(), y: 0, z: 0 });
+    const firstPart = r.doc.parts[r.doc.parts.length - r.parts]!.id;
+    this.fitPending = true;
+    this.commit(placed.doc, `Importer « ${r.name} »`, { activePartId: firstPart, selection: null });
+    this.toast('success', `« ${r.name} » importé comme ensemble (${r.parts} pièce${r.parts > 1 ? 's' : ''}).`, detail);
+  }
+
+  /** Abscisse libre à droite des pièces déjà posées dans l'assemblage ouvert. */
+  private freeAssemblyX(): number {
+    let x = 0;
+    for (const leaf of this.assemblyLeaves()) {
+      const bbox = this.state.display[leaf.partId]?.result.analysis?.bbox;
+      if (bbox) x = Math.max(x, leaf.matrix[12]! + bbox.max.x + 20);
+    }
+    return x;
+  }
+
   /** Insère un sous-assemblage comme un bloc rigide dans l'assemblage ouvert. */
   insertSubassembly(id: Id): void {
     const s = this.state;
@@ -5286,11 +5528,7 @@ export class AppController {
     const content = subassemblyContent(s.doc, id);
     if (!content?.instances.length) return this.explain('Ce sous-assemblage est vide : ouvrez-le et insérez-y des pièces d’abord.');
     // Posé à droite de ce qui est déjà inséré, en attendant une liaison.
-    let x = 0;
-    for (const leaf of this.assemblyLeaves()) {
-      const bbox = s.display[leaf.partId]?.result.analysis?.bbox;
-      if (bbox) x = Math.max(x, leaf.matrix[12]! + bbox.max.x + 20);
-    }
+    const x = this.freeAssemblyX();
     const first = !s.doc.assembly?.instances.length;
     const r = addSubassemblyInstance(s.doc, id, first ? { x: 0, y: 0, z: 0 } : { x, y: 0, z: 0 });
     const name = r.doc.assembly!.instances.find((i) => i.id === r.instanceId)!.name;
@@ -6214,3 +6452,17 @@ function jointZeroed(doc: CadDocument, jointId: Id): CadDocument | null {
     }
     return out;
 }
+
+/** Lit puis retire de l'adresse le paramètre ?open= (une actualisation ne rouvre pas le fichier). */
+function takeOpenParam(): string | null {
+  const loc = globalThis.location;
+  if (!loc) return null;
+  const params = new URLSearchParams(loc.search);
+  const value = params.get(OPEN_PARAM);
+  if (!value) return null;
+  params.delete(OPEN_PARAM);
+  const rest = params.toString();
+  globalThis.history?.replaceState(globalThis.history.state, '', `${loc.pathname}${rest ? `?${rest}` : ''}${loc.hash}`);
+  return value;
+}
+

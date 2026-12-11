@@ -213,7 +213,9 @@ export type Dialog =
       busy: boolean;
     }
   | { kind: 'recovery'; autosave: Omit<AutosaveRecord, 'text'>; savedAt: string | null }
-  | { kind: 'unsaved'; action: 'new' | 'open-project' | 'open-file' | 'open-draft'; payload?: string }
+  | { kind: 'unsaved'; action: 'new' | 'open-project' | 'open-file' | 'open-draft' | 'open-link'; payload?: string }
+  /** Lien d'ouverture d'un projet en ligne (dépôt GitHub) : création et ouverture. */
+  | { kind: 'open-link' }
   | { kind: 'about' }
   /** Comment faire ouvrir le 3MF envoyé par le navigateur. */
   | { kind: 'slicer-help' }

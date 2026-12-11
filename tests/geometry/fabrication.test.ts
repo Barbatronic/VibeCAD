@@ -12,6 +12,9 @@ import { GeometryService } from '../../src/workers/geometry-service';
 import { textWidth } from '../../src/sketch/text';
 import { getKernel } from '../helpers/kernel';
 import { buildPlateDocument } from '../helpers/plate';
+import { demoMotorMount } from '../helpers/demo-motor';
+import { pickPlanarFaceReference } from '../../src/features/sketch/support';
+import { findPlanarFace } from '../../src/app/laser';
 
 let kernel: GeometryKernel;
 beforeAll(async () => {
@@ -51,6 +54,26 @@ describe('fabrication : plateau d’impression', () => {
     expect(printItemOf(print, ids.partId, 'b')?.downFace).toBeDefined();
     expect(printItemOf(print, ids.partId, 'zz')?.downFace).toBeUndefined();
     expect(printItemOf(print, 'autre', 'b')).toBeUndefined();
+  });
+
+  it('pose la pièce (impression, laser) sur la face cliquée, même quand une face opposée porte la même étiquette', () => {
+    // Capot en tôle : les deux rebords pliés donnent les mêmes étiquettes à des faces opposées.
+    const doc = demoMotorMount();
+    const { meshes } = evaluate(doc);
+    for (const part of doc.parts) {
+      const mesh = meshes.get(part.id);
+      if (!mesh) continue;
+      mesh.faces.forEach((face, index) => {
+        if (!face.plane) return;
+        const downFace = pickPlanarFaceReference(mesh.faces, index, part)!;
+        const up = printUp(mesh, { partId: part.id, copies: 1, scale: 100, downFace, downNormal: face.plane.normal })!;
+        const n = face.plane.normal;
+        expect({ part: part.name, index, dot: up.x * n.x + up.y * n.y + up.z * n.z }).toEqual({ part: part.name, index, dot: expect.closeTo(-1, 6) });
+        // Contour laser : la face retrouvée a le sens de la face cliquée.
+        const found = mesh.faces[findPlanarFace(mesh, downFace, n)]!.plane!.normal;
+        expect({ part: part.name, index, laser: found.x * n.x + found.y * n.y + found.z * n.z }).toEqual({ part: part.name, index, laser: expect.closeTo(1, 6) });
+      });
+    }
   });
 
   it('pose la pièce sur la face choisie, range les exemplaires, estime la matière', () => {

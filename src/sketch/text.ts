@@ -108,25 +108,52 @@ export function layoutText(text: string, anchor: Vec2, height: number, angleDeg 
   return out;
 }
 
+/**
+ * Hauteur et longueur réelles d'un texte : sa hauteur, réduite si le texte dépasse sa longueur
+ * maximale (`maxWidth`).
+ */
+export function textSize(e: Pick<SketchText, 'text' | 'height' | 'maxWidth'>): { height: number; width: number } {
+  const width = textWidth(e.text, e.height);
+  if (e.maxWidth && e.maxWidth > 0 && width > e.maxWidth) return { height: (e.height * e.maxWidth) / width, width: e.maxWidth };
+  return { height: e.height, width };
+}
+
+/**
+ * Début de la ligne de base : l'ancrage, reculé de la moitié ou de toute la longueur selon
+ * l'alignement, et descendu de la moitié de la hauteur s'il est au milieu des majuscules.
+ */
+function baselineStart(anchor: Vec2, e: SketchText, width: number, height: number): Vec2 {
+  const shift = e.align === 'center' ? width / 2 : e.align === 'right' ? width : 0;
+  const drop = e.verticalAlign === 'middle' ? height / 2 : 0;
+  if (!shift && !drop) return anchor;
+  const a = ((e.angle ?? 0) * Math.PI) / 180;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return { x: anchor.x - shift * c + drop * s, y: anchor.y - shift * s - drop * c };
+}
+
 /** Contours d'un texte de l'esquisse ; vide si son ancrage manque. */
 export function textContours(sketch: SketchParams, e: SketchText): TextContour[] {
   const anchor = pointPosition(sketch, e.anchor);
   if (!anchor || !(e.height > 0)) return [];
-  return layoutText(e.text, anchor, e.height, e.angle ?? 0, e.id);
+  const { height, width } = textSize(e);
+  return layoutText(e.text, baselineStart(anchor, e, width, height), height, e.angle ?? 0, e.id);
 }
 
 /** Quatre coins du cadre du texte (ligne de base → hauteur des majuscules), dans l'ordre trigonométrique. */
 export function textFrame(sketch: SketchParams, e: SketchText): Vec2[] | undefined {
   const anchor = pointPosition(sketch, e.anchor);
   if (!anchor) return undefined;
-  const w = Math.max(textWidth(e.text, e.height), e.height * 0.5);
+  const { height, width } = textSize(e);
+  const w = Math.max(width, height * 0.5);
+  const start = baselineStart(anchor, e, w, height);
   const a = ((e.angle ?? 0) * Math.PI) / 180;
   const u = { x: Math.cos(a), y: Math.sin(a) };
   const v = { x: -u.y, y: u.x };
-  const at = (x: number, y: number): Vec2 => ({ x: anchor.x + u.x * x + v.x * y, y: anchor.y + u.y * x + v.y * y });
+  const at = (x: number, y: number): Vec2 => ({ x: start.x + u.x * x + v.x * y, y: start.y + u.y * x + v.y * y });
   // Les jambages (p, g) descendent sous la ligne de base : le cadre en tient compte.
-  const low = -0.3 * e.height;
-  const high = 1.05 * e.height;
+  const low = -0.3 * height;
+  const high = 1.05 * height;
   return [at(0, low), at(w, low), at(w, high), at(0, high)];
 }
 
