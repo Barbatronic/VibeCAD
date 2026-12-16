@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { partShown, type AppState } from '../app/state';
-import type { Assembly, AssemblyFastener, ImageFeature, Part, SketchFeature } from '../domain/model';
+import type { Assembly, AssemblyFastener, HoleFeature, ImageFeature, Part, SketchFeature } from '../domain/model';
+import { holeCandidates } from '../features/hole/evaluate';
 import type { MeshData } from '../geometry/kernel';
 import { pointPosition, standalonePoints } from '../sketch/model';
 import { frameToWorld } from '../math/frame';
@@ -746,7 +747,23 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
   const gizmo = moving
     ? { origin: { x: moving.center.x + moving.translation.x, y: moving.center.y + moving.translation.y, z: moving.center.z + moving.translation.z }, rings: true }
     : null;
-  return { mode: mode === 'joint' || mode === 'fastener' || mode === 'pick-fab-face' || mode === 'pick-sim-face' ? 'model' : mode, parts, tool, sketches, session, selection: cut ? [] : selection, measure, featurePicking, fitRequest: s.fitRequest, sectionFaces, points, datumPlanes, datumAxes, bendLines, images, chosenEdges, gizmo, spotlight: mode === 'model' ? spotlightId : null };
+  // Perçage aux points choisis : chaque point de l'esquisse est une pastille à cliquer.
+  const anchors: NonNullable<ViewportInput['anchors']> = [];
+  if (draft?.feature.type === 'hole' && draft.feature.params.points) {
+    const chosen = new Set(draft.feature.params.points);
+    const result = s.preview?.parts[draft.partId] ?? s.display[draft.partId]?.result;
+    const sk = result?.sketches.find((x) => x.featureId === (draft.feature as HoleFeature).params.sketchId);
+    if (sk?.frame) {
+      // Un point choisi peut être confondu avec le représentant proposé (coin d'un rectangle).
+      const chosenAt = [...chosen].map((id) => pointPosition(sk.solved, id)).filter((v): v is Vec2 => !!v);
+      for (const c of holeCandidates(sk.solved)) {
+        const id = chosen.has(c.id) ? c.id : ([...chosen].find((k) => { const at = pointPosition(sk.solved, k); return at && Math.abs(at.x - c.at.x) < 1e-6 && Math.abs(at.y - c.at.y) < 1e-6; }) ?? c.id);
+        const on = chosen.has(id) || chosenAt.some((a) => Math.abs(a.x - c.at.x) < 1e-6 && Math.abs(a.y - c.at.y) < 1e-6);
+        anchors.push({ key: `hole|${id}`, at: frameToWorld(sk.frame, c.at), title: on ? 'Point percé — cliquez pour le retirer' : 'Cliquez pour percer ici', active: on });
+      }
+    }
+  }
+  return { mode: mode === 'joint' || mode === 'fastener' || mode === 'pick-fab-face' || mode === 'pick-sim-face' ? 'model' : mode, parts, tool, sketches, session, selection: cut ? [] : selection, measure, featurePicking, fitRequest: s.fitRequest, sectionFaces, points, datumPlanes, datumAxes, bendLines, images, chosenEdges, gizmo, anchors, spotlight: mode === 'model' ? spotlightId : null };
 }
 
 /**
@@ -1220,6 +1237,7 @@ export function ViewportHost() {
         },
         onSketchScale: (px) => c.updateSession((s) => setPixelSize(s, px)),
         onAnchorPick: (key) => {
+          if (key.startsWith('hole|')) return c.toggleHolePoint(key.slice(5));
           const [leafKey, sketchId, pointId] = key.split('|');
           c.pickJointPoint(leafKey!, sketchId!, pointId!);
         },

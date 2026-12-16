@@ -1458,6 +1458,11 @@ export interface HoleParams {
   reversed: boolean;
   headDiameter: number;
   headDepth: number;
+  /**
+   * Points de l'esquisse choisis un à un (identifiants de points ; un centre de cercle vaut le
+   * cercle). Absent : tous les points seuls et tous les centres de cercles de l'esquisse.
+   */
+  points?: Id[];
 }
 
 /**

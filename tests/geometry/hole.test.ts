@@ -3,6 +3,7 @@ import { addFeature, findPart, makeHoleFeature } from '../../src/domain/document
 import type { CadDocument, Feature, HoleFeature, SketchFeature } from '../../src/domain/model';
 import { RecomputeEngine } from '../../src/features/engine';
 import { standardHead } from '../../src/features/hole/definition';
+import { holeCandidates } from '../../src/features/hole/evaluate';
 import type { GeometryKernel } from '../../src/geometry/kernel';
 import { getKernel } from '../helpers/kernel';
 import { addPoint } from '../../src/sketch/model';
@@ -103,5 +104,17 @@ describe('perçage normalisé, au centre de chaque cercle', () => {
     };
     const part = evaluate(withPoint);
     expect(part.analysis!.volume).toBeCloseTo(PLATE - 3 * cylinder(3.4, 5), 3);
+  });
+
+  it('points choisis : un seul des deux cercles, ou aucun (erreur claire)', () => {
+    const all = withHole({ kind: 'clearance', size: 'M3', fit: 'medium' });
+    const sketch = all.parts[0]!.features.find((f): f is SketchFeature => f.type === 'sketch' && f.params.entities.some((e) => e.type === 'circle'))!;
+    const circle = sketch.params.entities.find((e) => e.type === 'circle')!;
+    const center = circle.type === 'circle' ? circle.center : '';
+    expect(holeCandidates(sketch.params).some((c) => c.id === center && c.tag === circle.id)).toBe(true);
+    const one = evaluate(withHole({ kind: 'clearance', size: 'M3', fit: 'medium', points: [center] }));
+    expect(one.analysis!.volume).toBeCloseTo(PLATE - cylinder(3.4, 5), 3);
+    const none = evaluate(withHole({ points: [] }));
+    expect(none.failedFeatureId).not.toBeNull();
   });
 });

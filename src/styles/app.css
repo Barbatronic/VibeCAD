@@ -5418,6 +5418,13 @@ option.is-unfit {
   cursor: pointer;
 }
 
+.vp-joint-anchor.is-active {
+  width: 16px;
+  height: 16px;
+  background: var(--vp-sketch-selected);
+  box-shadow: 0 0 0 2px var(--vp-sketch-selected);
+}
+
 .vp-joint-anchor:hover,
 .vp-joint-anchor:focus-visible {
   transform: scale(1.35);

@@ -62,7 +62,7 @@ import {
   wrapEnsemble,
 } from '../domain/ensembles';
 import { addFolder, folderList, removeFolder, renameFolder, setFolderVisible, setPartFolder } from '../domain/folders';
-import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, Part, PartComponent } from '../domain/model';
+import type { Assembly, ControlLawSpec, ScenarioTimeline, TimelineKey, SketchEntity, DrawingDimension, DrawingTitle, PartDrawing, MotionDof, MotionScenario, AssemblyFastener, AssemblyInstance, AssemblyJoint, CadDocument, JointEnd, FabricationSettings, Feature, FeatureType, Id, JointKind, LaserMaterial, MirrorFeature, ExtrudeFeature, PatternFeature, PlaneFeature, AxisFeature, SplitFeature, DraftFeature, ShellFeature, FaceRef, PlaneName, JointCoupling, ProjectParameter, PrintItem, PrintPlate, PrintSeries, SimulationStudy, StudyFace, SketchFeature, SketchSupport, ImageFeature, HoleFeature, LaserPlacement, MechanismStudy, MoveFeature, RevolveFeature, ServoFeature, Part, PartComponent } from '../domain/model';
 import { ASSEMBLY_STUDY } from '../domain/model';
 import { expressionNames, formatArea, formatLength, formatNumber, formatVolume, PARAMETER_NAME, setParameterScope } from '../domain/units';
 import { applyParameters, parameterUses, renameParameterUses, resolveParameters } from '../features/parameters';
@@ -2429,6 +2429,15 @@ export class AppController {
     } catch (err) {
       this.toast('error', 'L’aperçu n’a pas pu être calculé.', { detail: (err as Error).message });
     }
+  }
+
+  /** Clic sur un point de l'esquisse pendant l'édition d'un perçage : il est ajouté, ou retiré. */
+  toggleHolePoint(pointId: string): void {
+    const mode = this.state.mode;
+    if (mode.kind !== 'feature' || mode.draft.feature.type !== 'hole') return;
+    const chosen = mode.draft.feature.params.points ?? [];
+    const points = chosen.includes(pointId) ? chosen.filter((id) => id !== pointId) : [...chosen, pointId];
+    this.updateDraft((f) => ({ ...f, params: { ...(f as HoleFeature).params, points } }) as Feature);
   }
 
   /** Modifie l'opération en cours puis recalcule l'aperçu. */
