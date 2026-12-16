@@ -20,6 +20,8 @@ export interface ViewportPalette {
   dimension: string;
   /** Cote calculée à partir des paramètres du projet. */
   dimensionParameter: string;
+  /** Cote pilotée (mesure seule). */
+  dimensionDriven: string;
   preview: string;
   previewAdd: string;
   previewCut: string;
@@ -46,6 +48,7 @@ const FALLBACK: ViewportPalette = {
   sketchReference: '#a03fc4',
   dimension: '#46505e',
   dimensionParameter: '#0e7490',
+  dimensionDriven: '#b0307a',
   preview: '#6b7685',
   previewAdd: '#2fa36b',
   previewCut: '#d64545',
@@ -72,6 +75,7 @@ const TOKENS: Record<keyof ViewportPalette, string> = {
   sketchReference: '--vp-sketch-reference',
   dimension: '--vp-dimension',
   dimensionParameter: '--vp-dimension-param',
+  dimensionDriven: '--vp-dimension-driven',
   preview: '--vp-preview',
   previewAdd: '--vp-preview-add',
   previewCut: '--vp-preview-cut',

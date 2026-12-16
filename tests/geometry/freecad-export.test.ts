@@ -81,6 +81,25 @@ describe('export FreeCAD (script Python)', () => {
     await check(buildPlateDocument().doc, 'freecad-plaque');
   });
 
+  it('cote pilotée (redondante) : contrainte de référence dans FreeCAD, sans effet sur la pièce', async () => {
+    const { doc, ids } = buildPlateDocument();
+    const d: CadDocument = {
+      ...doc,
+      parts: doc.parts.map((p) => ({
+        ...p,
+        features: p.features.map((f): Feature => {
+          if (f.id !== ids.sketch2 || f.type !== 'sketch') return f;
+          // Diamètre du trou repris en cote pilotée (déjà imposé par la cote de diamètre).
+          const dia = f.params.constraints.find((c) => c.type === 'diameter')!;
+          return { ...f, params: { ...f.params, constraints: [...f.params.constraints, { ...dia, id: 'k-driven', value: 99, driven: true } as SketchConstraint] } };
+        }),
+      })),
+    };
+    const { script } = await exportDoc(d);
+    expect(script).toMatch(/reference\(\w+, _c\d+\)/);
+    await check(d, 'freecad-cote-pilotee');
+  });
+
   it('trou coté depuis les axes de l’esquisse : ils deviennent les axes H et V du Sketcher', async () => {
     const { doc, ids } = buildPlateDocument();
     const d: CadDocument = {

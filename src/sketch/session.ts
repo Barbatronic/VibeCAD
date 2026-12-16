@@ -6,7 +6,7 @@
  */
 import { sameEdgeRef } from '../domain/document';
 import type { AssemblyContext, EdgeRef, Id, SketchConstraint, SketchEntity, SketchParams, SketchStamp } from '../domain/model';
-import { isConstructionCurve, isSketchAxis, ORIGIN_POINT_ID, VIRTUAL_SKETCH_IDS } from '../domain/model';
+import { isConstructionCurve, isDriven, isSketchAxis, ORIGIN_POINT_ID, VIRTUAL_SKETCH_IDS } from '../domain/model';
 import { TOLERANCES } from '../domain/tolerances';
 import { expressionNames, formatAngle, formatLength, parseAngle, parseLength, readNumber, type ParseResult } from '../domain/units';
 import type { Frame3D } from '../math/frame';
@@ -210,6 +210,10 @@ export interface DimensionEditor {
   fresh: boolean;
   error: string | null;
   anchor: Vec2;
+  /** Cote pilotée : elle affiche la mesure sans contraindre (la valeur n'est pas saisie). */
+  driven?: boolean;
+  /** La cote n'apporte rien de plus : on propose de la poser en pilotée. */
+  canDrive?: boolean;
 }
 
 export interface TextOptions {
@@ -1681,7 +1685,7 @@ function openCreateEditor(s: SketchSession, candidates: DimensionCandidate[], an
   const value = 'value' in first.constraint ? first.constraint.value : 0;
   return {
     ...s,
-    editor: { mode: 'create', candidates, choice: 0, text: formatLength(value, 3, false), fresh: true, error: null, anchor },
+    editor: { mode: 'create', candidates, choice: 0, text: formatLength(value, 3, false), fresh: true, error: null, anchor, driven: false },
     message: info(message ?? 'Tapez la valeur de la cote puis Entrée.'),
   };
 }
@@ -1741,13 +1745,14 @@ export function editDimension(s: SketchSession, constraintId: string): SketchSes
       fresh: true,
       error: null,
       anchor,
+      driven: isDriven(c),
     },
-    message: info('Tapez la nouvelle valeur puis Entrée. Échap pour annuler.'),
+    message: info(isDriven(c) ? 'Cote pilotée : décochez « Pilotée » pour qu’elle impose sa valeur.' : 'Tapez la nouvelle valeur puis Entrée. Échap pour annuler.'),
   };
 }
 
 export function setEditorText(s: SketchSession, text: string): SketchSession {
-  return s.editor ? { ...s, editor: { ...s.editor, text, fresh: false, error: null } } : s;
+  return s.editor ? { ...s, editor: { ...s.editor, text, fresh: false, error: null, canDrive: false } } : s;
 }
 
 export function setEditorChoice(s: SketchSession, choice: number): SketchSession {
@@ -1755,7 +1760,43 @@ export function setEditorChoice(s: SketchSession, choice: number): SketchSession
   const cand = s.editor.candidates[choice];
   if (!cand) return s;
   const value = 'value' in cand.constraint ? cand.constraint.value : 0;
-  return { ...s, editor: { ...s.editor, choice, text: s.editor.fresh ? formatLength(value, 3, false) : s.editor.text, error: null } };
+  return { ...s, editor: { ...s.editor, choice, text: s.editor.fresh ? formatLength(value, 3, false) : s.editor.text, error: null, canDrive: false } };
+}
+
+/** Cote pilotée (mesure seule) ou pilotante (impose sa valeur). */
+export function setEditorDriven(s: SketchSession, driven: boolean): SketchSession {
+  const ed = s.editor;
+  if (!ed) return s;
+  const measured = editedMeasure(s);
+  // Passée en pilotée, la cote montre la mesure ; repassée en pilotante, on repart de cette mesure.
+  const text = measured !== undefined ? formatLength(measured, 3, false) : ed.text;
+  return { ...s, editor: { ...ed, driven, text: driven || ed.fresh ? text : ed.text, error: null } };
+}
+
+/** Mesure actuelle de la cote en cours de saisie, sur le dessin tel qu'il est. */
+function editedMeasure(s: SketchSession): number | undefined {
+  const ed = s.editor;
+  if (!ed) return undefined;
+  const c = ed.mode === 'edit' ? s.sketch.constraints.find((k) => k.id === ed.constraintId) : ed.candidates[ed.choice] && ({ ...ed.candidates[ed.choice]!.constraint, id: '__candidate__' } as SketchConstraint);
+  if (!c || !('value' in c)) return undefined;
+  const m = measureConstraint(s.sketch, c);
+  return m === undefined || !Number.isFinite(m) ? undefined : Math.abs(m);
+}
+
+/**
+ * Cote en cours de saisie, telle qu'elle sera posée : élément coté, type choisi, valeur tapée (ou
+ * mesure si la saisie n'est pas encore un nombre). Sert à la montrer dans la vue avant de valider.
+ */
+export function pendingDimension(s: SketchSession): SketchConstraint | null {
+  const ed = s.editor;
+  if (!ed) return null;
+  const base = ed.mode === 'edit' ? s.sketch.constraints.find((k) => k.id === ed.constraintId) : ed.candidates[ed.choice] && ({ ...ed.candidates[ed.choice]!.constraint, id: '__pending__' } as SketchConstraint);
+  if (!base || !('value' in base)) return null;
+  const measured = editedMeasure(s);
+  const parsed = ed.driven ? null : parseDimension(base.type, ed.text);
+  const value = parsed?.ok ? parsed.value : (measured ?? base.value);
+  const { driven: _d, ...rest } = base as SketchConstraint & { driven?: boolean };
+  return { ...rest, value, ...(ed.driven ? { driven: true } : {}) } as SketchConstraint;
 }
 
 export function cancelEditor(s: SketchSession): SketchSession {
@@ -1798,9 +1839,24 @@ export function confirmEditor(s: SketchSession): SketchSession {
   if (ed.mode === 'edit') {
     const c = s.sketch.constraints.find((k) => k.id === ed.constraintId);
     if (!c || !('value' in c)) return { ...s, editor: null };
+    if (ed.driven) {
+      // Pilotée : plus d'équation ni de valeur imposée, seulement la mesure.
+      const { expression: _x, ...bare } = c as SketchConstraint & { expression?: string };
+      const measured = editedMeasure(s) ?? c.value;
+      const next = { ...s.sketch, constraints: s.sketch.constraints.map((k) => (k.id === c.id ? ({ ...bare, value: measured, driven: true } as SketchConstraint) : k)) };
+      const { session } = commit(s, next, { message: isDriven(c) ? s.message : success('Cote passée en pilotée.') });
+      return { ...session, editor: null, selection: [] };
+    }
     const parsed = parseDimension(c.type, ed.text);
     if (!parsed.ok) return { ...s, editor: { ...ed, error: parsed.error } };
-    const linked = withExpression(c, ed.text);
+    const { driven: wasDriven, ...driving } = c;
+    const linked = withExpression(driving as typeof c, ed.text);
+    if (wasDriven) {
+      // Une cote pilotée qui redevient pilotante doit apporter une contrainte nouvelle.
+      const others = { ...s.sketch, constraints: s.sketch.constraints.filter((k) => k.id !== c.id) };
+      const kind = classifyNewConstraint(others, { ...linked, value: parsed.value } as SketchConstraint);
+      if (kind !== 'independent') return { ...s, editor: { ...ed, error: kind === 'redundant' ? 'Cette cote est déjà déterminée par les autres contraintes : elle reste pilotée.' : 'Cette valeur contredit d’autres cotes ou contraintes de l’esquisse.' } };
+    }
     const next = { ...s.sketch, constraints: s.sketch.constraints.map((k) => (k.id === c.id ? ({ ...linked, value: parsed.value } as SketchConstraint) : k)) };
     const { session, ok } = commit(s, next, {
       weights: anchorWeights(c, s.sketch),
@@ -1811,12 +1867,13 @@ export function confirmEditor(s: SketchSession): SketchSession {
   }
   const cand = ed.candidates[ed.choice];
   if (!cand) return { ...s, editor: null };
+  if (ed.driven) return addDrivenDimension(s);
   const parsed = parseDimension(cand.constraint.type, ed.text);
   if (!parsed.ok) return { ...s, editor: { ...ed, error: parsed.error } };
   const constraint = withExpression({ ...cand.constraint, value: parsed.value } as NewConstraint & { expression?: string }, ed.text) as NewConstraint;
   const kind = classifyNewConstraint(s.sketch, { ...constraint, id: '__candidate__' } as SketchConstraint);
   if (kind === 'redundant') {
-    return { ...s, editor: { ...ed, error: 'Cette cote est déjà déterminée par les autres contraintes : inutile de l’ajouter.' } };
+    return { ...s, editor: { ...ed, error: 'Cette cote est déjà déterminée par les autres contraintes.', canDrive: true } };
   }
   if (kind === 'conflicting') {
     return { ...s, editor: { ...ed, error: 'Cette valeur contredit d’autres cotes ou contraintes de l’esquisse.' } };
@@ -1828,6 +1885,18 @@ export function confirmEditor(s: SketchSession): SketchSession {
   });
   if (!ok) return { ...s, editor: { ...ed, error: 'Cette valeur est impossible avec les autres contraintes. Essayez une autre valeur.' } };
   // Cote posée : rien ne reste sélectionné.
+  return { ...session, editor: null, picks: [], selection: [] };
+}
+
+/** Pose la cote en cours de saisie comme cote pilotée (mesure seule). */
+export function addDrivenDimension(s: SketchSession): SketchSession {
+  const ed = s.editor;
+  const cand = ed?.mode === 'create' ? ed.candidates[ed.choice] : undefined;
+  if (!ed || !cand || !('value' in cand.constraint)) return s;
+  const { expression: _x, ...bare } = cand.constraint as NewConstraint & { expression?: string };
+  const value = editedMeasure({ ...s, editor: { ...ed, driven: true } }) ?? cand.constraint.value;
+  const added = addConstraint(s.sketch, { ...bare, value, driven: true } as NewConstraint);
+  const { session } = commit(s, added.sketch, { message: success(`Cote pilotée ajoutée : ${formatDimension(cand.constraint.type, value)}.`) });
   return { ...session, editor: null, picks: [], selection: [] };
 }
 

@@ -12,6 +12,9 @@ import {
   editDimension,
   editStamp,
   escape,
+  pendingDimension,
+  setEditorDriven,
+  addDrivenDimension,
   pointerDown,
   pointerMove,
   pointerUp,
@@ -121,6 +124,70 @@ describe('session d’esquisse (parcours de la plaque)', () => {
     s = confirmEditor(s);
     expect(s.editor?.error).toMatch(/nombre/);
     expect(s.editor?.text).toBe('abc');
+  });
+
+  it('montre la cote en cours de saisie avec la valeur tapée', () => {
+    let s = newSession();
+    s = click(s, 0, 0);
+    s = setInputValue(s, 0, '60');
+    s = setInputValue(s, 1, '30');
+    s = confirmInput(s);
+    s = setTool(s, 'dimension');
+    s = click(s, 0, 15); // côté gauche
+    expect(pendingDimension(s)).toMatchObject({ type: 'length', value: 30 });
+    s = setEditorText(s, '42');
+    expect(pendingDimension(s)).toMatchObject({ value: 42 });
+    // Saisie incomplète : la mesure reste affichée.
+    s = setEditorText(s, '4+');
+    expect(pendingDimension(s)).toMatchObject({ value: 30 });
+    const width = s.sketch.constraints.find((c) => c.type === 'length')!;
+    s = editDimension(escape(s), width.id);
+    s = setEditorText(s, '75');
+    expect(pendingDimension(s)).toMatchObject({ id: width.id, value: 75 });
+  });
+
+  it('pose une cote pilotée qui suit la géométrie sans la contraindre', () => {
+    let s = newSession();
+    s = click(s, 0, 0);
+    s = setInputValue(s, 0, '60');
+    s = setInputValue(s, 1, '30');
+    s = confirmInput(s);
+    s = setTool(s, 'dimension');
+    // Le haut du rectangle : redondant, on propose la cote pilotée.
+    s = click(s, 30, 30);
+    s = setEditorText(s, '60');
+    s = confirmEditor(s);
+    expect(s.editor?.canDrive).toBe(true);
+    s = addDrivenDimension(s);
+    expect(s.editor).toBeNull();
+    const driven = s.sketch.constraints.find((c) => 'driven' in c && c.driven)!;
+    expect(driven).toMatchObject({ type: 'length', value: 60 });
+    expect(s.dof).toBe(0);
+    // La largeur change : la cote pilotée suit.
+    const width = s.sketch.constraints.find((c) => c.type === 'length' && !('driven' in c && c.driven))!;
+    s = editDimension(s, width.id);
+    s = setEditorText(s, '80');
+    s = confirmEditor(s);
+    expect(s.sketch.constraints.find((c) => c.id === driven.id)).toMatchObject({ value: 80, driven: true });
+    // Une cote libre posée directement en pilotée ne retire aucun degré de liberté.
+    s = setTool(s, 'circle');
+    s = click(s, 100, 100);
+    s = click(s, 105, 100); // rayon à la souris : aucune cote
+    const dof = s.dof;
+    s = setTool(s, 'dimension');
+    s = click(s, 105, 100);
+    s = setEditorDriven(s, true);
+    s = confirmEditor(s);
+    expect(s.dof).toBe(dof);
+    // Repassée en pilotante, elle impose sa valeur.
+    const dia = s.sketch.constraints.find((c) => c.type === 'diameter' && 'driven' in c && c.driven)!;
+    s = editDimension(s, dia.id);
+    expect(s.editor?.driven).toBe(true);
+    s = setEditorDriven(s, false);
+    s = setEditorText(s, '12');
+    s = confirmEditor(s);
+    expect(s.sketch.constraints.find((c) => c.id === dia.id)).not.toHaveProperty('driven');
+    expect(s.dof).toBe(dof - 1);
   });
 
   it('trace une polyligne fermée avec coïncidences et contraintes déduites', () => {
