@@ -854,6 +854,8 @@ export interface DimensionPlacement {
   offset?: number;
   /** Diamètre / rayon : direction du libellé (degrés). */
   labelAngle?: number;
+  /** Cote pilotée : affiche la mesure sans contraindre l'esquisse (`value` : dernière mesure). */
+  driven?: boolean;
 }
 
 export type CoincidentConstraint = ConstraintBase<'coincident'> & { a: string; b: string };
@@ -924,6 +926,11 @@ export type SketchConstraint =
 
 export type ConstraintType = SketchConstraint['type'];
 export type DimensionConstraint = Extract<SketchConstraint, { value: number }>;
+
+/** Cote pilotée : ignorée par le solveur, elle ne fait qu'afficher la mesure. */
+export function isDriven(c: SketchConstraint | { driven?: boolean }): boolean {
+  return 'driven' in c && c.driven === true;
+}
 
 export const DIMENSION_TYPES: readonly ConstraintType[] = [
   'length',

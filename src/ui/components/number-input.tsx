@@ -25,6 +25,8 @@ export interface NumberInputProps extends StepRules {
   ariaLabel?: string;
   describedBy?: string;
   invalid?: boolean;
+  /** Valeur affichée sans saisie possible (le champ garde le focus et Entrée). */
+  readOnly?: boolean;
   placeholder?: string;
   inputRef?: Ref<HTMLInputElement>;
   onKeyDown?: (e: JSX.TargetedKeyboardEvent<HTMLInputElement>) => void;
@@ -209,6 +211,7 @@ export function NumberInput(props: NumberInputProps) {
         autoComplete="off"
         spellcheck={false}
         value={props.value}
+        readOnly={props.readOnly}
         placeholder={props.placeholder}
         aria-label={props.ariaLabel}
         aria-invalid={props.invalid ? 'true' : 'false'}

@@ -8,7 +8,7 @@ import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { AXIS_X_ID, AXIS_Y_ID, ORIGIN_POINT_ID, type ConstraintType, type SketchConstraint, type SketchParams, type SketchPoint } from '../domain/model';
+import { AXIS_X_ID, AXIS_Y_ID, isDriven, ORIGIN_POINT_ID, type ConstraintType, type SketchConstraint, type SketchParams, type SketchPoint } from '../domain/model';
 import { formatAngle, formatLength } from '../domain/units';
 import type { Frame3D } from '../math/frame';
 import { add2, cross2, distance2, dot2, midpoint2, normalize2, perp2, scale2, sub2, type Vec2 } from '../math/vec';
@@ -40,6 +40,8 @@ export interface SketchRenderInput {
   projectHover?: number | null;
   /** Arêtes de la face survolée avec Projeter (rangs dans `projectable`). */
   projectFaceCurves?: readonly number[];
+  /** Cote en cours de saisie (nouvelle, ou existante de même identifiant), montrée avant validation. */
+  pending?: SketchConstraint | null;
 }
 
 /** Symboles des contraintes géométriques (texte court + nom lisible). */
@@ -246,6 +248,7 @@ export class SketchView {
     const cHover = new Color(p.sketchHover);
     const cDim = new Color(p.dimension);
     const cParam = new Color(p.dimensionParameter);
+    const cDriven = new Color(p.dimensionDriven);
     const cErr = new Color(p.error);
     const sel = input.selection ?? new Set<string>();
     const free = input.freeEntities ?? new Set<string>();
@@ -411,17 +414,23 @@ export class SketchView {
         const pt = pointPosition(sketch, entityId);
         return pt ? { x: pt.x + (14 + k * 20) * px, y: pt.y - 14 * px } : null;
       };
+      const pending = input.pending ?? null;
       for (const c of sketch.constraints) {
+        // Cote en cours de modification : dessinée plus bas avec la valeur tapée.
+        if (pending && pending.id === c.id) continue;
         const geom = dimensionGeometry(sketch, c, centroid, px);
         if (geom) {
-          // Cote calculée par une équation de paramètres : autre couleur et petit « ƒ » (app.css).
+          // Cote calculée par une équation de paramètres : autre couleur et petit « ƒ » (app.css) ;
+          // cote pilotée : autre couleur, valeur entre parenthèses.
           const expression = 'expression' in c && c.expression ? c.expression : null;
-          const color = sel.has(c.id) ? cSel : input.hover === c.id ? cHover : expression ? cParam : cDim;
+          const driven = isDriven(c);
+          const text = driven ? `(${geom.text})` : geom.text;
+          const color = sel.has(c.id) ? cSel : input.hover === c.id ? cHover : driven ? cDriven : expression ? cParam : cDim;
           for (const seg of geom.segments) thin.add(seg, color);
-          this.label(`c:${c.id}`, geom.text, geom.labelAt, `vp-dim${expression ? ' is-param' : ''}${sel.has(c.id) ? ' is-selected' : ''}`, {
+          this.label(`c:${c.id}`, text, geom.labelAt, `vp-dim${expression ? ' is-param' : ''}${driven ? ' is-driven' : ''}${sel.has(c.id) ? ' is-selected' : ''}`, {
             'data-constraint': c.id,
-            'aria-label': `${geom.description} : ${geom.text}${expression ? `, calculée par l’équation ${expression}` : ''}. Double-cliquez ou appuyez sur Entrée pour modifier.`,
-            title: `${geom.description}${expression ? ` (= ${expression})` : ''} — double-cliquez pour changer la valeur, faites glisser pour déplacer la cote`,
+            'aria-label': `${driven ? 'Cote pilotée' : geom.description} : ${geom.text}${expression ? `, calculée par l’équation ${expression}` : ''}. Double-cliquez ou appuyez sur Entrée pour modifier.`,
+            title: `${driven ? `${geom.description}, pilotée (mesure seule)` : geom.description}${expression ? ` (= ${expression})` : ''} — double-cliquez pour la modifier, faites glisser pour déplacer la cote`,
           }, true);
           continue;
         }
@@ -436,6 +445,12 @@ export class SketchView {
             title: `Contrainte : ${glyph.label} — cliquez pour la sélectionner, Suppr pour la retirer`,
           }, true);
         });
+      }
+      // Cote en cours de saisie : à sa place définitive, en couleur de sélection, avec la valeur tapée.
+      const geom = pending && dimensionGeometry(sketch, pending, centroid, px);
+      if (pending && geom) {
+        for (const seg of geom.segments) strong.add(seg, cSel);
+        this.label('pending-dim', isDriven(pending) ? `(${geom.text})` : geom.text, geom.labelAt, 'vp-dim is-pending', { 'aria-hidden': 'true' });
       }
     }
 
@@ -585,6 +600,11 @@ function previewLabelAt(l: { at: Vec2; text: string; along?: [Vec2, Vec2] }, px:
   const halfWidth = 6 + l.text.length * 3.6;
   const offset = 10 + Math.abs(n.x) * halfWidth + Math.abs(n.y) * 9;
   return add2(l.at, scale2(n, offset * px));
+}
+
+/** Position du libellé d'une cote (repère de l'esquisse), pour placer la saisie à côté. */
+export function dimensionLabelPosition(sketch: SketchParams, c: SketchConstraint, px: number): Vec2 | null {
+  return dimensionGeometry(sketch, c, sketchCentroid(sketch), px)?.labelAt ?? null;
 }
 
 function sketchCentroid(sketch: SketchParams): Vec2 {

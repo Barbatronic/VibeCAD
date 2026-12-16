@@ -2356,6 +2356,21 @@ details.advanced summary {
   opacity: 0.85;
 }
 
+/* Cote pilotée : mesure seule, valeur entre parenthèses. */
+.vp-dim.is-driven {
+  border-color: var(--vp-dimension-driven);
+  color: var(--vp-dimension-driven);
+}
+
+/* Cote en cours de saisie, montrée avant d'être posée. */
+.vp-dim.is-pending {
+  pointer-events: none;
+  cursor: default;
+  background: var(--vp-sketch-selected);
+  border-color: var(--vp-sketch-selected);
+  color: #fff;
+}
+
 .vp-dim.is-selected,
 .vp-glyph.is-selected {
   background: var(--vp-sketch-selected);

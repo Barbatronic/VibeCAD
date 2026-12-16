@@ -1568,6 +1568,7 @@ function readSketchParams(v: Validator, p: Record<string, unknown>, path: string
       ...(typeof o.expression === 'string' && o.expression.trim() ? { expression: o.expression } : {}),
       ...(typeof o.offset === 'number' && Number.isFinite(o.offset) ? { offset: o.offset } : {}),
       ...(typeof o.labelAngle === 'number' && Number.isFinite(o.labelAngle) ? { labelAngle: o.labelAngle } : {}),
+      ...(o.driven === true ? { driven: true } : {}),
     };
     switch (type) {
       case 'coincident':

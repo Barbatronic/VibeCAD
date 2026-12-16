@@ -14,7 +14,7 @@
  *
  * Voir docs/export-freecad.md.
  */
-import { isConstructionCurve, type CadDocument, type Feature, type Id, type Part, type ProjectParameter, type SketchConstraint, type SketchParams } from '../domain/model';
+import { isConstructionCurve, isDriven, type CadDocument, type Feature, type Id, type Part, type ProjectParameter, type SketchConstraint, type SketchParams } from '../domain/model';
 import { mirrorSources, patternSources } from '../domain/document';
 import { AXIS_X_ID, AXIS_Y_ID, ORIGIN_POINT_ID } from '../domain/model';
 import { expressionNames } from '../domain/units';
@@ -210,6 +210,14 @@ def con(sk, *args):
         REPORT["constraintErrors"] += 1
         return -1
 
+def reference(sk, i):
+    if i < 0:
+        return
+    try:
+        sk.setDriving(i, False)
+    except Exception:
+        pass
+
 def expr(obj, prop, text):
     try:
         obj.setExpression(prop, text)
@@ -342,6 +350,8 @@ function sketchCode(
   const push = (c: SketchConstraint, args: string) => {
     const k = `_c${index.size}`;
     lines.push(`${k} = con(${v}, ${args})`);
+    // Cote pilotée : contrainte de référence dans FreeCAD (mesure, sans effet).
+    if (isDriven(c)) lines.push(`reference(${v}, ${k})`);
     if ('value' in c) index.set(c.id, index.size);
     const e = 'expression' in c && c.expression ? fcExpression(c.expression, aliases) : null;
     if (e) constraintExprs.set(k, e);

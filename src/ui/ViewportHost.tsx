@@ -21,7 +21,10 @@ import {
   pointerUp,
   selectConstraint,
   sessionPreview,
+  addDrivenDimension,
+  pendingDimension,
   setEditorChoice,
+  setEditorDriven,
   setEditorText,
   setInputActive,
   setInputValue,
@@ -31,7 +34,7 @@ import {
   TOOL_LABELS,
   type SketchSession,
 } from '../sketch/session';
-import type { SketchRenderInput } from '../viewport/sketch-render';
+import { dimensionLabelPosition, type SketchRenderInput } from '../viewport/sketch-render';
 import { Viewport, type ViewMarker, type ViewportInput, type ViewPartInput, type ViewSelection } from '../viewport/viewport';
 import { blockContent, explodeOffsets, flattenAssembly, jointFreedoms, lcsFrame, lcsFromPick, solveAssembly, type AssemblyPlacement, type SolveOptions } from '../app/assembly';
 import { subassemblyContent } from '../domain/subassemblies';
@@ -73,6 +76,7 @@ function sessionRender(session: SketchSession, highlight: Vec2[]): SketchRenderI
     picks: session.picks,
     highlightPoints: highlight,
     preview: sessionPreview(session),
+    pending: pendingDimension(session),
     snap: session.snap,
     projectable: session.tool === 'project' ? session.projectable : [],
     projectHover: session.projectHover,
@@ -745,10 +749,40 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
   return { mode: mode === 'joint' || mode === 'fastener' || mode === 'pick-fab-face' || mode === 'pick-sim-face' ? 'model' : mode, parts, tool, sketches, session, selection: cut ? [] : selection, measure, featurePicking, fitRequest: s.fitRequest, sectionFaces, points, datumPlanes, datumAxes, bendLines, images, chosenEdges, gizmo, spotlight: mode === 'model' ? spotlightId : null };
 }
 
+/**
+ * Place la saisie d'une cote au-delà de son libellé (du côté opposé à l'élément coté), pour que la
+ * cote reste visible pendant la frappe.
+ */
+function editorPlacement(session: SketchSession, viewport: Viewport): Record<string, string> {
+  const ed = session.editor!;
+  const W = viewport.size.width;
+  const H = viewport.size.height;
+  const anchor = viewport.projectSketchPoint(session.frame, ed.anchor);
+  const pending = pendingDimension(session);
+  const at = pending && dimensionLabelPosition(session.sketch, pending, viewport.pixelSize());
+  const label = at ? viewport.projectSketchPoint(session.frame, at) : null;
+  const clampX = (x: number) => Math.min(Math.max(x, 140), W - 140);
+  if (!label) return { left: `${clampX(anchor.x)}px`, top: `${Math.max(anchor.y, 150)}px` };
+  const dx = label.x - anchor.x;
+  const dy = label.y - anchor.y;
+  const gap = 18;
+  if (Math.abs(dy) >= Math.abs(dx)) {
+    // Au-dessus ou au-dessous du libellé ; de l'autre côté s'il n'y a pas la place.
+    const room = 250;
+    const above = dy < 0 ? label.y > room : label.y > H - room;
+    return above
+      ? { left: `${clampX(label.x)}px`, top: `${label.y - gap}px`, transform: 'translate(-50%, -100%)' }
+      : { left: `${clampX(label.x)}px`, top: `${label.y + gap}px`, transform: 'translate(-50%, 0)' };
+  }
+  const right = dx > 0 ? label.x < W - 320 : label.x < 320;
+  const top = `${Math.min(Math.max(label.y, 90), H - 90)}px`;
+  return right ? { left: `${label.x + gap + 30}px`, top, transform: 'translate(0, -50%)' } : { left: `${label.x - gap - 30}px`, top, transform: 'translate(-100%, -50%)' };
+}
+
 function DimensionEditorPopup({ session, viewport }: { session: SketchSession; viewport: Viewport }) {
   const c = useController();
   const ed = session.editor!;
-  const pos = viewport.projectSketchPoint(session.frame, ed.anchor);
+  const place = editorPlacement(session, viewport);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const el = inputRef.current;
@@ -759,14 +793,9 @@ function DimensionEditorPopup({ session, viewport }: { session: SketchSession; v
   }, [ed.mode, ed.constraintId, ed.choice]);
   const title = ed.mode === 'edit' ? 'Modifier la cote' : 'Nouvelle cote';
   const unit = editorUnit(session);
+  const driven = !!ed.driven;
   return (
-    <div
-      class="floating-editor"
-      role="dialog"
-      aria-label={title}
-      style={{ left: `${Math.min(Math.max(pos.x, 140), viewport.size.width - 140)}px`, top: `${Math.max(pos.y, 150)}px` }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
+    <div class="floating-editor" role="dialog" aria-label={title} style={place} onPointerDown={(e) => e.stopPropagation()}>
       <div class="title">{title}</div>
       {ed.mode === 'create' && ed.candidates.length > 1 ? (
         <div class="segmented" role="group" aria-label="Type de cote">
@@ -784,8 +813,9 @@ function DimensionEditorPopup({ session, viewport }: { session: SketchSession; v
           unit={unit}
           value={ed.text}
           invalid={!!ed.error}
+          readOnly={driven}
           min={0}
-          onInput={(text) => c.updateSession((s) => setEditorText(s, text))}
+          onInput={(text) => (driven ? undefined : c.updateSession((s) => setEditorText(s, text)))}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -802,10 +832,24 @@ function DimensionEditorPopup({ session, viewport }: { session: SketchSession; v
           OK
         </button>
       </div>
+      <label class="checkbox-row" title="Cote de référence : affiche la mesure sans contraindre l’esquisse">
+        <input type="checkbox" checked={driven} onChange={() => c.updateSession((s) => setEditorDriven(s, !driven))} />
+        <span>Pilotée</span>
+      </label>
       {ed.error ? (
         <div class="field-error" role="alert" style={{ marginTop: '6px' }}>
           <Icon name="error" />
-          {ed.error}
+          <span>
+            {ed.error}
+            {ed.canDrive ? (
+              <>
+                {' '}
+                <button type="button" class="btn btn-small" onClick={() => c.updateSession(addDrivenDimension)}>
+                  Poser en pilotée
+                </button>
+              </>
+            ) : null}
+          </span>
         </div>
       ) : (
         <div class="field-help" style={{ marginTop: '6px' }}>

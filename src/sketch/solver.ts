@@ -11,7 +11,7 @@
  * Après convergence, une réduction de Gauss-Jordan de J donne le nombre de degrés de liberté
  * et les éléments encore libres.
  */
-import { AXIS_X_END_ID, AXIS_X_ID, AXIS_Y_END_ID, AXIS_Y_ID, ORIGIN_POINT_ID, type SketchConstraint, type SketchParams } from '../domain/model';
+import { AXIS_X_END_ID, AXIS_X_ID, AXIS_Y_END_ID, AXIS_Y_ID, ORIGIN_POINT_ID, isDriven, type SketchConstraint, type SketchParams } from '../domain/model';
 import { TOLERANCES } from '../domain/tolerances';
 import { choleskySolve, rowReduce } from '../math/linalg';
 import { splineContact } from './spline-contact';
@@ -920,7 +920,7 @@ function componentFreedom(sys: System, comp: Component, q: Float64Array): { rank
 
 /** Résout l'esquisse et renvoie la géométrie mise à jour avec un diagnostic complet. */
 export function solveSketch(sketch: SketchParams, options: SolveOptions = {}): SolveResult {
-  const sys = buildSystem(sketch);
+  const sys = buildSystem(sketch, drivingConstraints(sketch));
   const q = Float64Array.from(sys.q);
   const winv = new Float64Array(q.length);
   sys.variables.forEach((v, i) => {
@@ -934,7 +934,7 @@ export function solveSketch(sketch: SketchParams, options: SolveOptions = {}): S
     r[i] = e.value(q);
   });
   const converged = maxAbs(r) <= TOLERANCES.solver;
-  const solved = applyValues(sketch, sys, q);
+  const solved = refreshDriven(applyValues(sketch, sys, q));
   const unsatisfied = Array.from(
     new Set(sys.equations.filter((_e, i) => Math.abs(r[i]!) > TOLERANCES.solver * 10).map((e) => e.constraintId)),
   );
@@ -967,7 +967,7 @@ export type ConstraintAddition = 'independent' | 'redundant' | 'conflicting';
  * Seule la composante concernée par la nouvelle contrainte est analysée.
  */
 export function classifyNewConstraint(sketch: SketchParams, constraint: SketchConstraint): ConstraintAddition {
-  const withNew = buildSystem(sketch, [...sketch.constraints, constraint]);
+  const withNew = buildSystem(sketch, [...drivingConstraints(sketch), constraint]);
   const eqVars = equationVariables(withNew);
   const comps = findComponents(withNew, eqVars);
   const newEqs = new Set(withNew.equations.flatMap((e, i) => (e.constraintId === constraint.id ? [i] : [])));
@@ -982,6 +982,24 @@ export function classifyNewConstraint(sketch: SketchParams, constraint: SketchCo
   if (r1 > r0) return 'independent';
   const residual = Array.from(newEqs).reduce((mx, i) => Math.max(mx, Math.abs(withNew.equations[i]!.value(q))), 0);
   return residual <= 1e-7 ? 'redundant' : 'conflicting';
+}
+
+/** Contraintes qui agissent sur la géométrie (les cotes pilotées ne font que mesurer). */
+function drivingConstraints(sketch: SketchParams): SketchConstraint[] {
+  return sketch.constraints.filter((c) => !isDriven(c));
+}
+
+/** Met à jour la mesure retenue par chaque cote pilotée. */
+function refreshDriven(sketch: SketchParams): SketchParams {
+  if (!sketch.constraints.some(isDriven)) return sketch;
+  return {
+    ...sketch,
+    constraints: sketch.constraints.map((c) => {
+      if (!isDriven(c) || !('value' in c)) return c;
+      const m = measureConstraint(sketch, c);
+      return m === undefined || !Number.isFinite(m) || Math.abs(m - c.value) < 1e-12 ? c : ({ ...c, value: Math.abs(m) } as SketchConstraint);
+    }),
+  };
 }
 
 /** Valeur actuelle mesurée d'une contrainte dimensionnelle (pour préremplir une saisie). */
