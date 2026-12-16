@@ -7,6 +7,11 @@ import { PreviewStatus, SketchSelect, withParams } from '../../ui/components/fea
 import type { FeaturePanelProps } from '../panel-types';
 import { HOLE_FIT_LABELS, HOLE_KIND_HELP, HOLE_KIND_LABELS, holeDiameter, holeIssues, standardHead } from './definition';
 
+function withoutPoints(f: HoleFeature): HoleFeature {
+  const { points: _p, ...params } = f.params;
+  return { ...f, params };
+}
+
 export function HolePanel(props: FeaturePanelProps<HoleFeature>) {
   const { draft, update, setField } = props;
   const f = draft.feature;
@@ -45,8 +50,24 @@ export function HolePanel(props: FeaturePanelProps<HoleFeature>) {
   const d = holeDiameter(p);
   return (
     <>
-      <SketchSelect value={p.sketchId} options={props.sketches} onChange={(sketchId) => update((x) => withParams(x, { sketchId }))} />
-      <p class="field-help">Aux points et aux centres des cercles</p>
+      <SketchSelect
+        value={p.sketchId}
+        options={props.sketches}
+        // Autre esquisse : les points choisis n'y existent pas.
+        onChange={(sketchId) => update((x) => withParams(x, p.points ? { sketchId, points: [] } : { sketchId }))}
+      />
+      <Segmented<'sketch' | 'picked'>
+        label="Centres"
+        value={p.points ? 'picked' : 'sketch'}
+        options={[
+          { value: 'sketch', label: 'Toute l’esquisse', title: 'Tous les points seuls et les centres des cercles de l’esquisse' },
+          { value: 'picked', label: 'Points choisis', title: 'Cliquez dans la vue les points à percer (coins, centres, extrémités)' },
+        ]}
+        onChange={(v) => update((x) => (v === 'picked' ? withParams(x, { points: x.params.points ?? [] }) : withoutPoints(x)))}
+      />
+      <p class="field-help" id="draft-hole-points">
+        {p.points ? (p.points.length === 0 ? 'Aucun point choisi' : `${p.points.length} point${p.points.length > 1 ? 's' : ''} choisi${p.points.length > 1 ? 's' : ''}`) : 'Points seuls et centres des cercles'}
+      </p>
       <Segmented
         label="Type de trou"
         value={p.kind}

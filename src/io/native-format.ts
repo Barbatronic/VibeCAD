@@ -1105,6 +1105,7 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
           ...(p.diameter !== undefined ? { diameter: num(v, p, 'diameter', pp, { min: 0 }) } : {}),
           ...(p.clearance !== undefined ? { clearance: num(v, p, 'clearance', pp) } : {}),
           ...(p.thread !== undefined ? { thread: oneOf(v, p, 'thread', pp, ['tap', 'plastic', 'insert'] as const) } : {}),
+          ...(Array.isArray(p.points) ? { points: p.points.filter((x): x is string => typeof x === 'string') } : {}),
         },
       };
     case 'servo': {

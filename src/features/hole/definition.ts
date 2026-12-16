@@ -83,6 +83,7 @@ export const holeDefinition: FeatureDefinition<HoleFeature> = {
   validate(feature) {
     const issues = holeIssues(feature.params);
     if (!feature.params.sketchId) issues.push({ field: 'sketchId', message: 'Choisissez une esquisse.' });
+    if (feature.params.points?.length === 0) issues.push({ field: 'points', message: 'Choisissez au moins un point de l’esquisse.' });
     return issues;
   },
   summary(feature) {

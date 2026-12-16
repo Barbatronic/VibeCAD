@@ -3,6 +3,7 @@ import { issue, okStatus } from '../../domain/status';
 import type { KernelShape } from '../../geometry/kernel';
 import { frameToWorld, type Frame3D } from '../../math/frame';
 import { cross3, scale3, type Vec2 } from '../../math/vec';
+import type { SketchParams } from '../../domain/model';
 import { pointPosition, standalonePoints } from '../../sketch/model';
 import type { ProfileRegion, ProfileSegment } from '../../sketch/profiles';
 import type { FeatureEvaluator } from '../evaluation';
@@ -42,6 +43,63 @@ function profileRegion(points: Vec2[], tag: string): ProfileRegion {
   return { outer: { segments, signedArea: area / 2 }, holes: [], area: Math.abs(area / 2) };
 }
 
+/** Centre de perçage : point de l'esquisse, `tag` nomme les faces du trou (le cercle pour un centre). */
+export interface HoleCenter {
+  id: string;
+  at: Vec2;
+  tag: string;
+}
+
+/** Centres par défaut : points seuls (outil Point) et centres des cercles (hors cercles repris de la pièce). */
+export function defaultHoleCenters(sketch: SketchParams): HoleCenter[] {
+  return [
+    ...standalonePoints(sketch).map((p) => ({ id: p.id, at: { x: p.x, y: p.y }, tag: p.id })),
+    ...sketch.entities.flatMap((e) => {
+      if (e.type !== 'circle' || e.reference) return [];
+      const c = pointPosition(sketch, e.center);
+      return c ? [{ id: e.center, at: c, tag: e.id }] : [];
+    }),
+  ];
+}
+
+/**
+ * Points qu'on peut choisir pour percer : points seuls, centres de cercles, d'arcs et d'ellipses,
+ * extrémités des segments et des arcs. Un seul point par position (coins des rectangles).
+ */
+export function holeCandidates(sketch: SketchParams): HoleCenter[] {
+  const out: HoleCenter[] = [];
+  const add = (id: string, tag = id) => {
+    const at = pointPosition(sketch, id);
+    if (at && !out.some((c) => Math.abs(c.at.x - at.x) < 1e-6 && Math.abs(c.at.y - at.y) < 1e-6)) out.push({ id, at, tag });
+  };
+  for (const p of standalonePoints(sketch)) add(p.id);
+  for (const e of sketch.entities) if ((e.type === 'circle' || e.type === 'ellipse') && !e.reference) add(e.center, e.id);
+  for (const e of sketch.entities) if (e.type === 'arc') add(e.center, e.id);
+  for (const e of sketch.entities) {
+    if (e.type === 'line') {
+      add(e.a);
+      add(e.b);
+    } else if (e.type === 'arc') {
+      add(e.start);
+      add(e.end);
+    }
+  }
+  return out;
+}
+
+/** Centres percés : les points choisis, ou ceux de l'esquisse entière. */
+export function holeCenters(sketch: SketchParams, chosen: readonly string[] | undefined): HoleCenter[] {
+  if (!chosen) return defaultHoleCenters(sketch);
+  const out: HoleCenter[] = [];
+  for (const id of chosen) {
+    const at = pointPosition(sketch, id);
+    if (!at || out.some((c) => Math.abs(c.at.x - at.x) < 1e-6 && Math.abs(c.at.y - at.y) < 1e-6)) continue;
+    const owner = sketch.entities.find((e) => (e.type === 'circle' || e.type === 'ellipse' || e.type === 'arc') && e.center === id);
+    out.push({ id, at, tag: owner?.id ?? id });
+  }
+  return out;
+}
+
 export const evaluateHole: FeatureEvaluator<HoleFeature> = (feature, ctx) => {
   const paramIssues = holeDefinition.validate(feature);
   if (paramIssues.length > 0) return { status: issue(feature.id, 'error', 'INVALID_PARAMETER', { message: paramIssues[0]!.message }) };
@@ -54,15 +112,7 @@ export const evaluateHole: FeatureEvaluator<HoleFeature> = (feature, ctx) => {
     return { status: issue(feature.id, 'blocked', 'SKETCH_FAILED', { blockedBy: entry.status.blockedBy ?? p.sketchId, relatedFeatureId: p.sketchId }) };
   }
   const solved = entry.evaluation.solved;
-  // Centres : points seuls (outil Point) et centres des cercles (hors cercles repris de la pièce).
-  const centers = [
-    ...standalonePoints(solved).map((p) => ({ id: p.id, at: { x: p.x, y: p.y } })),
-    ...solved.entities.flatMap((e) => {
-      if (e.type !== 'circle' || e.reference) return [];
-      const c = pointPosition(solved, e.center);
-      return c ? [{ id: e.id, at: c }] : [];
-    }),
-  ];
+  const centers = holeCenters(solved, p.points);
   if (centers.length === 0) return { status: issue(feature.id, 'error', 'HOLE_NO_CENTER', { relatedFeatureId: p.sketchId }) };
   // Dans la matière : contre la normale de l'esquisse par défaut (comme une poche).
   const sign = p.reversed ? 1 : -1;
@@ -76,7 +126,7 @@ export const evaluateHole: FeatureEvaluator<HoleFeature> = (feature, ctx) => {
       // Plan du profil : rayon le long de l'axe X de l'esquisse, profondeur le long de l'axe du trou.
       const yAxis = scale3(frame.normal, sign);
       const local: Frame3D = { origin: frameToWorld(frame, c.at), xAxis: frame.xAxis, yAxis, normal: cross3(frame.xAxis, yAxis) };
-      tools.push(kernel.makeRevolution({ featureId: feature.id, regions: [profileRegion(points, c.id)], frame: local, axisOrigin: { x: 0, y: 0 }, axisDirection: { x: 0, y: 1 }, angle: 2 * Math.PI }));
+      tools.push(kernel.makeRevolution({ featureId: feature.id, regions: [profileRegion(points, c.tag)], frame: local, axisOrigin: { x: 0, y: 0 }, axisDirection: { x: 0, y: 1 }, angle: 2 * Math.PI }));
     }
   } catch (err) {
     tools.forEach((t) => kernel.dispose(t));

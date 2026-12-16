@@ -150,7 +150,7 @@ export interface ViewportInput {
   /** Vitesse du zoom à la molette (1 : normale). */
   zoomSpeed?: number;
   /** Points d'accroche cliquables (points seuls des esquisses, pendant la création d'une liaison). */
-  anchors?: { key: string; at: Vec3; title: string }[];
+  anchors?: { key: string; at: Vec3; title: string; active?: boolean }[];
   /** Vue en coupe : faces de coupe, hachurées. */
   sectionFaces?: ViewSelection[];
   /** Face verrouillée (touche Maj maintenue) : le survol et le clic désignent le sommet le plus proche. */
@@ -979,7 +979,7 @@ export class Viewport {
     for (const a of anchors) {
       const el = document.createElement('button');
       el.type = 'button';
-      el.className = 'vp-joint-anchor';
+      el.className = a.active ? 'vp-joint-anchor is-active' : 'vp-joint-anchor';
       el.dataset.anchor = a.key;
       el.title = a.title;
       el.setAttribute('aria-label', a.title);
