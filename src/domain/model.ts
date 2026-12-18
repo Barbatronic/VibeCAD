@@ -1039,7 +1039,8 @@ export interface PatternDirection {
 
 /**
  * Répétition d'une étape volumique (extrusion, poche, révolution) : ses exemplaires sont ajoutés
- * (ou retirés, pour une poche) le long d'une direction, en grille, ou autour d'un axe.
+ * (ou retirés, pour une poche) le long d'une direction, en grille, autour d'un axe, ou le long
+ * d'un chemin (une ou plusieurs lignes d'esquisse bout à bout).
  * `count` compte l'original ; en circulaire, `angle` (degrés) est l'angle total : 360 répartit
  * les exemplaires sur un tour complet, sinon le premier et le dernier sont séparés de `angle`.
  */
@@ -1047,12 +1048,18 @@ export interface PatternParams {
   sourceId: Id;
   /** Autres étapes répétées avec la première, aux mêmes emplacements (dans l'ordre de l'historique). */
   extraSourceIds?: Id[];
-  kind: 'linear' | 'circular';
-  /** Linéaire : direction ; circulaire : axe de rotation. */
+  kind: 'linear' | 'circular' | 'path';
+  /** Linéaire : direction ; circulaire : axe de rotation (inutilisé le long d'un chemin). */
   axis: PatternAxis;
   count: number;
-  /** Linéaire : distance entre deux exemplaires voisins (mm). */
+  /** Linéaire, ou chemin sans répartition : distance entre deux exemplaires voisins (mm). */
   spacing: number;
+  /** Chemin : l'esquisse dont les lignes, arcs et courbes, mis bout à bout, forment le chemin. */
+  pathId?: Id;
+  /** Chemin : exemplaires répartis sur toute la longueur (sinon espacés de `spacing`). Défaut : vrai. */
+  pathFit?: boolean;
+  /** Chemin : les exemplaires tournent pour suivre la direction du chemin. Défaut : vrai. */
+  pathAligned?: boolean;
   /** Circulaire : angle total (degrés). */
   angle: number;
   reversed: boolean;

@@ -3,9 +3,12 @@ import type { PatternAxis, PatternFeature } from '../../domain/model';
 import { issue, okStatus, type FeatureStatus } from '../../domain/status';
 import type { GeometryKernel, KernelShape } from '../../geometry/kernel';
 import { frameFromAxis, frameMatrix4, invertRigid4, multiply4, rotationZ4, translation4, type Mat4 } from '../../math/mat4';
+import { extractPath, PATH_MESSAGES } from '../../sketch/path';
 import { normalize3, scale3, sub3, type Vec3 } from '../../math/vec';
+import { formatLength } from '../../domain/units';
 import type { FeatureEvaluator } from '../evaluation';
 import { patternDefinition } from './definition';
+import { pathMatrices, pathStations } from './path';
 
 /**
  * Numéro de copie des exemplaires de la n-ième étape répétée : n × ce pas + numéro de l'exemplaire
@@ -76,6 +79,46 @@ export function patternMatrices(
   return out;
 }
 
+type Placements = { placements: { index: number; matrix: Mat4 }[] } | { status: FeatureStatus };
+type Ctx = Parameters<FeatureEvaluator<PatternFeature>>[1];
+
+function axisPlacements(feature: PatternFeature, ctx: Ctx): Placements {
+  const p = feature.params;
+  const first = resolvePatternAxis(ctx.kernel, ctx.shape, p.axis, ctx.axes);
+  if ('error' in first) return { status: issue(feature.id, 'error', first.error) };
+  let second: { point: Vec3; dir: Vec3 } | undefined;
+  if (p.kind === 'linear' && p.second) {
+    const s = resolvePatternAxis(ctx.kernel, ctx.shape, p.second.axis, ctx.axes);
+    if ('error' in s) return { status: issue(feature.id, 'error', s.error) };
+    second = s;
+  }
+  return { placements: patternMatrices(p, first, second) };
+}
+
+/** Placements le long du chemin : lignes, arcs et courbes de l'esquisse `pathId` mis bout à bout. */
+function pathPlacements(feature: PatternFeature, ctx: Ctx): Placements {
+  const p = feature.params;
+  const pathId = p.pathId ?? '';
+  const sketch = ctx.sketches.get(pathId);
+  if (!sketch) return { status: issue(feature.id, 'error', 'SKETCH_MISSING', { relatedFeatureId: pathId }) };
+  const frame = sketch.evaluation.frame;
+  if (!frame || sketch.status.state === 'error' || sketch.status.state === 'blocked') {
+    return { status: issue(feature.id, 'blocked', 'SKETCH_FAILED', { blockedBy: sketch.status.blockedBy ?? pathId, relatedFeatureId: pathId }) };
+  }
+  const path = extractPath(sketch.evaluation.solved);
+  if (!path.ok) return { status: issue(feature.id, 'error', 'INVALID_PARAMETER', { message: PATH_MESSAGES[path.reason], relatedFeatureId: pathId }) };
+  const fit = p.pathFit !== false;
+  const stations = pathStations(path.segments, path.closed, { count: p.count, fit, spacing: p.spacing, reversed: p.reversed });
+  if (!stations.ok) {
+    const message =
+      stations.reason === 'empty'
+        ? PATH_MESSAGES.empty
+        : `Le chemin mesure ${formatLength(stations.length)} : trop court pour ${p.count} exemplaires espacés de ${formatLength(p.spacing)}. Réduisez l’espacement ou le nombre, ou répartissez-les sur toute la longueur.`;
+    return { status: issue(feature.id, 'error', 'INVALID_PARAMETER', { message, relatedFeatureId: pathId }) };
+  }
+  return { placements: pathMatrices(frame, stations.stations, p.pathAligned !== false) };
+}
+
 export const evaluatePattern: FeatureEvaluator<PatternFeature> = (feature, ctx) => {
   const paramIssues = patternDefinition.validate(feature);
   if (paramIssues.length > 0) return { status: issue(feature.id, 'error', 'INVALID_PARAMETER', { message: paramIssues[0]!.message }) };
@@ -87,15 +130,9 @@ export const evaluatePattern: FeatureEvaluator<PatternFeature> = (feature, ctx) 
     sources.push({ id, ...tool });
   }
   const p = feature.params;
-  const first = resolvePatternAxis(ctx.kernel, ctx.shape, p.axis, ctx.axes);
-  if ('error' in first) return { status: issue(feature.id, 'error', first.error) };
-  let second: { point: Vec3; dir: Vec3 } | undefined;
-  if (p.kind === 'linear' && p.second) {
-    const s = resolvePatternAxis(ctx.kernel, ctx.shape, p.second.axis, ctx.axes);
-    if ('error' in s) return { status: issue(feature.id, 'error', s.error) };
-    second = s;
-  }
-  const placements = patternMatrices(p, first, second);
+  const resolved = p.kind === 'path' ? pathPlacements(feature, ctx) : axisPlacements(feature, ctx);
+  if ('status' in resolved) return resolved;
+  const placements = resolved.placements;
   const kernel = ctx.kernel;
   const box = ctx.shapeAnalysis.bbox;
   let outside = 0;

@@ -1522,8 +1522,18 @@
                 "kind": {
                   "enum": [
                     "linear",
-                    "circular"
+                    "circular",
+                    "path"
                   ]
+                },
+                "pathId": {
+                  "$ref": "#/$defs/id"
+                },
+                "pathFit": {
+                  "type": "boolean"
+                },
+                "pathAligned": {
+                  "type": "boolean"
                 },
                 "axis": {
                   "$ref": "#/$defs/patternAxis"

@@ -1243,7 +1243,10 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
           ...(Array.isArray(p.extraSourceIds) && p.extraSourceIds.length > 0
             ? { extraSourceIds: p.extraSourceIds.map((x, i) => (typeof x === 'string' && x ? x : (v.error(`${pp}.extraSourceIds[${i}]`, 'identifiant d’étape attendu'), ''))) }
             : {}),
-          kind: oneOf(v, p, 'kind', pp, ['linear', 'circular'] as const),
+          kind: oneOf(v, p, 'kind', pp, ['linear', 'circular', 'path'] as const),
+          ...(p.pathId !== undefined ? { pathId: str(v, p, 'pathId', pp) } : {}),
+          ...(p.pathFit !== undefined ? { pathFit: p.pathFit !== false } : {}),
+          ...(p.pathAligned !== undefined ? { pathAligned: p.pathAligned !== false } : {}),
           axis: readPatternAxis(v, p.axis, `${pp}.axis`),
           count: num(v, p, 'count', pp, { integer: true, min: 1 }),
           spacing: num(v, p, 'spacing', pp, { min: 0 }),

@@ -305,7 +305,12 @@ retiré est refait à chaque exemplaire. `extraSourceIds` (facultatif) : d'autre
 aux mêmes emplacements ; toutes sont appliquées dans l'ordre de l'historique, chacune voyant les
 exemplaires des précédentes. `kind` : `linear` (le long de `axis`, tous les `spacing`
 mm ; `second` facultatif pour une grille) ou `circular` (autour de `axis` ; `angle` total en
-degrés, 360 = exemplaires répartis sur un tour). `count` compte l'original. `axis` :
+degrés, 360 = exemplaires répartis sur un tour) ou `path` (le long du chemin formé par les
+lignes, arcs et courbes de l'esquisse `pathId`, mis bout à bout en une seule chaîne ; l'original
+est au début du chemin, au bout si `reversed` ; `pathFit` (défaut vrai) répartit les exemplaires
+sur toute la longueur, sinon ils sont espacés de `spacing` mm ; `pathAligned` (défaut vrai) les
+fait tourner autour de la normale de l'esquisse pour suivre la direction du chemin ; `axis` est
+ignoré). `count` compte l'original. `axis` :
 `{ "kind": "axis", "axis": "X" | "Y" | "Z" }` (passant par l'origine) ou
 `{ "kind": "edge", "edge": edgeRef }` (arête droite : sa direction ; bord circulaire : son axe ;
 le sens retenu rend positive la plus grande composante, `reversed` l'inverse). Les faces de la

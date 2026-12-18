@@ -5,7 +5,7 @@ import { parseLength, readNumber, MIN_POSITIVE } from '../../domain/units';
 import { LengthField, Segmented } from '../../ui/components/controls';
 import { AxisField, datumAxesBefore, PreviewStatus, withParams } from '../../ui/components/feature-fields';
 import type { FeaturePanelProps } from '../panel-types';
-import { validatePatternAngle, validatePatternCount } from './definition';
+import { defaultPatternPath, validatePatternAngle, validatePatternCount } from './definition';
 
 export function PatternPanel(props: FeaturePanelProps<PatternFeature>) {
   const { draft, update, setField } = props;
@@ -16,6 +16,10 @@ export function PatternPanel(props: FeaturePanelProps<PatternFeature>) {
   const pick = draft.fields.pick ?? '';
   const axes = datumAxesBefore(props.part, f.id);
   const chosen = new Set(patternSources(p));
+  const sketchesBefore = new Set(props.part.features.filter((x, i) => x.type === 'sketch' && (own < 0 || i < own)).map((x) => x.id));
+  const pathOptions = props.sketches.filter((s) => sketchesBefore.has(s.id));
+  const onPath = p.kind === 'path';
+  const fit = p.pathFit !== false;
   /** Coche ou décoche une étape ; les étapes gardent l'ordre de l'historique. */
   const toggleSource = (id: string) =>
     update((x) => {
@@ -85,12 +89,33 @@ export function PatternPanel(props: FeaturePanelProps<PatternFeature>) {
         options={[
           { value: 'linear', label: 'En ligne', title: 'Les exemplaires suivent une direction (ou une grille)' },
           { value: 'circular', label: 'En cercle', title: 'Les exemplaires tournent autour d’un axe' },
+          { value: 'path', label: 'Le long d’un chemin', title: 'Les exemplaires suivent une ou plusieurs lignes d’une esquisse' },
         ]}
         onChange={(kind) =>
-          update((x) => withParams(x, { kind, axis: x.params.axis.kind === 'axis' ? { kind: 'axis', axis: kind === 'circular' ? 'Z' : 'X' } : x.params.axis }))
+          update((x) =>
+            kind === 'path'
+              ? withParams(x, { kind, pathId: x.params.pathId || defaultPatternPath(props.part, x.id) })
+              : withParams(x, { kind, axis: x.params.axis.kind === 'axis' ? { kind: 'axis', axis: kind === 'circular' ? 'Z' : 'X' } : x.params.axis }),
+          )
         }
       />
-      <AxisField
+      {onPath ? (
+        <div class="field">
+          <label class="field-label" for="draft-path">
+            Chemin
+          </label>
+          <select id="draft-path" class="select" value={p.pathId ?? ''} onChange={(e) => update((x) => withParams(x, { pathId: (e.target as HTMLSelectElement).value }))}>
+            <option value="">— choisir —</option>
+            {pathOptions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <span class="field-help">Une esquisse dont les lignes, arcs ou courbes se suivent bout à bout. L’original est au début du chemin.</span>
+        </div>
+      ) : null}
+      {onPath ? null : <AxisField
         label={p.kind === 'linear' ? 'Direction' : 'Axe de rotation'}
         axis={p.axis}
         picking={pick === 'axis'}
@@ -99,9 +124,21 @@ export function PatternPanel(props: FeaturePanelProps<PatternFeature>) {
           setField('pick', '', { feature: withParams(f, { axis }) });
         }}
         onPick={() => setField('pick', 'axis', { feature: f })}
-      />
+      />}
       {countField('count', 'Nombre d’exemplaires (original compris)', (count) => withParams(f, { count }))}
-      {p.kind === 'linear'
+      {onPath ? (
+        <>
+          <label class="checkbox-row">
+            <input type="checkbox" checked={fit} onChange={() => update((x) => withParams(x, { pathFit: x.params.pathFit === false }))} />
+            <span>Répartir sur toute la longueur</span>
+          </label>
+          {fit ? null : spacingField('spacing', (spacing) => withParams(f, { spacing }))}
+          <label class="checkbox-row">
+            <input type="checkbox" checked={p.pathAligned !== false} onChange={() => update((x) => withParams(x, { pathAligned: x.params.pathAligned === false }))} />
+            <span>Suivre la direction du chemin</span>
+          </label>
+        </>
+      ) : p.kind === 'linear'
         ? spacingField('spacing', (spacing) => withParams(f, { spacing }))
         : (
           <LengthField
@@ -123,7 +160,7 @@ export function PatternPanel(props: FeaturePanelProps<PatternFeature>) {
         )}
       <label class="checkbox-row">
         <input type="checkbox" checked={p.reversed} onChange={() => update((x) => withParams(x, { reversed: !x.params.reversed }))} />
-        <span>{p.kind === 'linear' ? 'Dans l’autre sens' : 'Tourner dans l’autre sens'}</span>
+        <span>{onPath ? 'Partir de l’autre bout' : p.kind === 'linear' ? 'Dans l’autre sens' : 'Tourner dans l’autre sens'}</span>
       </label>
       {p.kind === 'linear' ? (
         <>
