@@ -104,6 +104,8 @@ test('deux pièces nommées, masquées et exportées séparément', async ({ pag
   await page.getByRole('textbox', { name: 'Nouveau nom de la pièce' }).press('Enter');
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
   // Recul (molette) : la plaque remplit la zone libre, la cale se dessine à sa droite.

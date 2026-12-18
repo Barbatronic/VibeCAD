@@ -5,6 +5,8 @@ test('révolution : un rectangle tourné autour de l’axe Y donne un anneau, pu
   await openApp(page);
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
   // Rectangle 10 × 20 de x = 10 à x = 20, tapé au clavier.
@@ -62,6 +64,8 @@ test('révolution en poche : une gorge creusée dans un bloc, aperçu en rouge',
 
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
   await clickSketch(page, 10, 0);

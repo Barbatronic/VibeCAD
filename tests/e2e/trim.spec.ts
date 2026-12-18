@@ -5,6 +5,8 @@ test('couper : un rectangle et un cercle réunis en un seul contour, puis extrud
   await openApp(page);
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
 

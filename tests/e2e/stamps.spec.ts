@@ -5,6 +5,8 @@ import { clickSketch, expectVolume, finishSketch, moveSketch, openApp, session, 
 async function openSketch(page: import('@playwright/test').Page) {
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
   await clickTool(page, 'sk-stamp');

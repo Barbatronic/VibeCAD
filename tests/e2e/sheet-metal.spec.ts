@@ -10,6 +10,8 @@ test('tôlerie : tôle, bords pliés choisis à la souris, pli sur un trait, lim
   // Rectangle 60 × 30 sur le plan XY.
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
   await clickSketch(page, 0.05, 0.05);

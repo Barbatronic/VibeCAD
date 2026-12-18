@@ -71,7 +71,7 @@ export const PLATE_TUTORIAL: TutorialStep[] = [
     id: 'rectangle',
     title: '2. Dessiner le rectangle avec ses cotes',
     body: [
-      'Avec l’outil **Rectangle**, cliquez sur l’**origine** (le petit cercle au croisement des axes rouge et vert).',
+      'Choisissez l’outil **Rectangle** (touche R), puis cliquez sur l’**origine** (le petit cercle au croisement des axes rouge et vert).',
       'Tapez ensuite **60**, appuyez sur **Tab**, tapez **30**, puis **Entrée**. Les nombres sont des **cotes** : les dimensions exactes du dessin, en millimètres.',
     ],
     target: 'sk-rectangle',

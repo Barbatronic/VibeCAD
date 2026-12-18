@@ -48,6 +48,8 @@ test('assemblage : goupille en pivot dans le trou de la plaque, curseur, glissiÃ
   await page.click('#part-add');
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
   await clickTool(page, 'sk-circle');

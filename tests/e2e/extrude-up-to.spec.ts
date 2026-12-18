@@ -28,6 +28,8 @@ test('extrusion jusqu’à une face : un plot monte jusqu’au haut d’une tour
   // Cercle Ø 6 sur le plan XY.
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
   await clickTool(page, 'sk-circle');

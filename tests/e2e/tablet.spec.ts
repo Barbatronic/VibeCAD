@@ -30,6 +30,8 @@ test('tablette : esquisse au doigt, gestes à deux doigts, 3D', async ({ page })
   await page.waitForFunction(() => (window as any).vibecad?.controller);
   await page.locator('#tool-sketch').tap();
   await page.getByRole('button', { name: /Plan XY/ }).tap();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(700);
 
