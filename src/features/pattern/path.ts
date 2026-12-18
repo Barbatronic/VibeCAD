@@ -73,16 +73,55 @@ export interface PathStation {
   angle: number;
 }
 
+/** Distance le long d'un morceau du point le plus proche de `p`, et l'écart à ce point. */
+function nearest(piece: Piece, p: Vec2): { s: number; gap: number } {
+  let s: number;
+  if (piece.kind === 'line') {
+    const dx = piece.end.x - piece.start.x;
+    const dy = piece.end.y - piece.start.y;
+    const t = piece.length > 0 ? ((p.x - piece.start.x) * dx + (p.y - piece.start.y) * dy) / (piece.length * piece.length) : 0;
+    s = Math.min(1, Math.max(0, t)) * piece.length;
+  } else {
+    // Angle de `p` compté depuis le départ de l'arc, dans son sens de parcours.
+    const turn = 2 * Math.PI;
+    const sign = Math.sign(piece.sweep);
+    const a = Math.atan2(p.y - piece.center.y, p.x - piece.center.x);
+    const along = (((sign * (a - piece.from)) % turn) + turn) % turn;
+    const span = Math.abs(piece.sweep);
+    // Hors de l'arc : l'extrémité la plus proche.
+    s = (along <= span ? along : along - span < turn - along ? span : 0) * piece.radius;
+  }
+  const q = at(piece, s).point;
+  return { s, gap: Math.hypot(q.x - p.x, q.y - p.y) };
+}
+
+/** Distance depuis le début du chemin de son point le plus proche de `p`. */
+function project(all: readonly Piece[], p: Vec2): number {
+  let best = { s: 0, gap: Infinity };
+  let before = 0;
+  for (const piece of all) {
+    const n = nearest(piece, p);
+    if (n.gap < best.gap - 1e-9) best = { s: before + n.s, gap: n.gap };
+    before += piece.length;
+  }
+  return best.s;
+}
+
 export interface PathLayout {
   count: number;
   /** Vrai : exemplaires répartis sur toute la longueur ; faux : espacés de `spacing`. */
   fit: boolean;
   spacing: number;
-  /** Vrai : départ à l'autre bout du chemin. */
+  /** Vrai : parcours dans l'autre sens. */
   reversed: boolean;
+  /**
+   * Position de l'original (dans le plan de l'esquisse) : la répétition part du point du chemin
+   * le plus proche. Sans elle, elle part du début du chemin (de son bout si `reversed`).
+   */
+  anchor?: Vec2;
 }
 
-export type PathStations = { ok: true; length: number; stations: PathStation[] } | { ok: false; length: number; reason: 'empty' | 'too-short' };
+export type PathStations = { ok: true; length: number; stations: PathStation[] } | { ok: false; length: number; reason: 'empty' | 'too-short' | 'at-end' };
 
 /** Longueur totale d'un chemin (mm). */
 export function pathLength(segments: readonly ProfileSegment[]): number {
@@ -90,7 +129,7 @@ export function pathLength(segments: readonly ProfileSegment[]): number {
 }
 
 /**
- * Postes des exemplaires, l'original compris (en premier, au début du chemin). Réparti sur un
+ * Postes des exemplaires, l'original compris (en premier, au point de départ). Réparti sur un
  * chemin ouvert, le dernier exemplaire tombe au bout ; sur un chemin fermé, les exemplaires font
  * le tour sans que le dernier retombe sur l'original.
  */
@@ -99,11 +138,16 @@ export function pathStations(segments: readonly ProfileSegment[], closed: boolea
   const length = all.reduce((sum, p) => sum + p.length, 0);
   if (all.length === 0 || length < 1e-6) return { ok: false, length, reason: 'empty' };
   const n = layout.count;
-  const step = layout.fit ? length / (closed ? n : n - 1) : layout.spacing;
-  if ((n - 1) * step > length + 1e-6) return { ok: false, length, reason: 'too-short' };
+  const dir = layout.reversed ? -1 : 1;
+  const start = layout.anchor ? project(all, layout.anchor) : layout.reversed ? length : 0;
+  // Longueur disponible : tout le tour d'un chemin fermé, sinon jusqu'au bout dans le sens choisi.
+  const room = closed ? length : layout.reversed ? start : length - start;
+  const step = layout.fit ? room / (closed ? n : n - 1) : layout.spacing;
+  if (room < 1e-6 || (n - 1) * step > room + 1e-6) return { ok: false, length: room, reason: room < 1e-6 ? 'at-end' : 'too-short' };
   const stations: PathStation[] = [];
   for (let k = 0; k < n; k++) {
-    const target = Math.min(length, Math.max(0, layout.reversed ? length - k * step : k * step));
+    const raw = start + dir * k * step;
+    const target = closed ? ((raw % length) + length) % length : Math.min(length, Math.max(0, raw));
     let rest = target;
     let i = 0;
     while (i < all.length - 1 && rest > all[i]!.length) rest -= all[i++]!.length;

@@ -306,8 +306,10 @@ aux mêmes emplacements ; toutes sont appliquées dans l'ordre de l'historique, 
 exemplaires des précédentes. `kind` : `linear` (le long de `axis`, tous les `spacing`
 mm ; `second` facultatif pour une grille) ou `circular` (autour de `axis` ; `angle` total en
 degrés, 360 = exemplaires répartis sur un tour) ou `path` (le long du chemin formé par les
-lignes, arcs et courbes de l'esquisse `pathId`, mis bout à bout en une seule chaîne ; l'original
-est au début du chemin, au bout si `reversed` ; `pathFit` (défaut vrai) répartit les exemplaires
+lignes, arcs et courbes de l'esquisse `pathId`, mis bout à bout en une seule chaîne ; les
+exemplaires partent du point du chemin le plus proche du centre de la boîte englobante de
+`sourceId` et le parcourent dans son sens, dans l'autre si `reversed` ; sur un chemin ouvert, ils
+s'arrêtent au bout ; `pathFit` (défaut vrai) répartit les exemplaires
 sur toute la longueur, sinon ils sont espacés de `spacing` mm ; `pathAligned` (défaut vrai) les
 fait tourner autour de la normale de l'esquisse pour suivre la direction du chemin ; `axis` est
 ignoré). `count` compte l'original. `axis` :
