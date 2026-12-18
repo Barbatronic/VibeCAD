@@ -9,6 +9,7 @@ import { RightPanel } from './RightPanel';
 import { StatusBar } from './StatusBar';
 import { TopBar } from './TopBar';
 import { TipLayer } from './TipLayer';
+import { RadialMenu } from './RadialMenu';
 import { ViewportHost } from './ViewportHost';
 import { useAppState, useController } from './context';
 import { Icon } from './icons';
@@ -82,6 +83,7 @@ export function App() {
         <Dialogs />
         <Toasts />
         <TipLayer />
+        <RadialMenu />
       </div>
     </InputSuggestions.Provider>
   );
