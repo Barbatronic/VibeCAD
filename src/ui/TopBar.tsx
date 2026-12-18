@@ -218,7 +218,10 @@ const PART_SECTORS: { name: string; title: string; fold: number; types: FeatureT
   { name: 'Tôle', title: 'tôlerie et pliage : tôle, bords pliés, plis', fold: 0, types: ['sheet', 'flange', 'fold'], main: ['sheet'] },
 ];
 
-function ModelTools() {
+export type ToolSectorDef = { name: string; title: string; fold: number; noFold?: boolean; tools: SectorTool[] };
+
+/** Secteurs d'outils de la pièce (barre d'outils et menu rond). */
+export function useModelSectors(): ToolSectorDef[] {
   const c = useController();
   const level = useAppState((s) => s.level);
   const types = toolFeatureTypes().filter((t) => allows(level, `feature:${t}`));
@@ -226,8 +229,6 @@ function ModelTools() {
     (s) => ({
       sketch: sketchAvailability(s),
       tools: types.map((t) => toolAvailability(s, t)),
-      measure: measureAvailability(s),
-      properties: s.propertiesOpen,
       flat: !!s.display[s.activePartId]?.result.flat,
       unfolded: s.unfolded,
       selectedSketch: s.selection?.kind === 'feature' && s.doc.parts.some((p) => p.features.some((f) => f.id === (s.selection as { featureId: string }).featureId && f.type === 'sketch')),
@@ -281,18 +282,24 @@ function ModelTools() {
     main: false,
     onClick: () => c.toggleUnfolded(),
   };
+  return sectors.map((s) => ({
+    name: s.name,
+    title: s.title,
+    fold: s.fold,
+    // Le bouton Esquisse, point de départ de toute pièce, reste toujours visible.
+    noFold: s.name === 'Esquisse',
+    tools: [...(s.name === 'Esquisse' ? [sketch] : []), ...s.types.map((t) => tool(t, s.main.includes(t))), ...(s.name === 'Tôle' && s.types.length ? [unfold] : [])],
+  }));
+}
+
+function ModelTools() {
+  const c = useController();
+  const sectors = useModelSectors();
+  const a = useAppState((s) => ({ measure: measureAvailability(s), properties: s.propertiesOpen }), (x, y) => JSON.stringify(x) === JSON.stringify(y));
   return (
     <>
       {sectors.map((s) => (
-        <Sector
-          key={s.name}
-          name={s.name}
-          title={s.title}
-          fold={s.fold}
-          // Le bouton Esquisse, point de départ de toute pièce, reste toujours visible.
-          noFold={s.name === 'Esquisse'}
-          tools={[...(s.name === 'Esquisse' ? [sketch] : []), ...s.types.map((t) => tool(t, s.main.includes(t))), ...(s.name === 'Tôle' && s.types.length ? [unfold] : [])]}
-        />
+        <Sector key={s.name} name={s.name} title={s.title} fold={s.fold} noFold={!!s.noFold} tools={s.tools} />
       ))}
       <div class="toolbar-group secondary" role="group" aria-label="Mesurer">
         <div class="sector-tools">
@@ -366,7 +373,8 @@ const shortHelp = (tool: SketchTool) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-function SketchTools() {
+/** Secteurs d'outils de l'esquisse (barre d'outils et menu rond) ; vide hors esquisse. */
+export function useSketchSectors(): ToolSectorDef[] {
   const c = useController();
   const level = useAppState((st) => st.level);
   const s = useAppState(
@@ -381,7 +389,7 @@ function SketchTools() {
         : null,
     (x, y) => JSON.stringify(x) === JSON.stringify(y),
   );
-  if (!s) return null;
+  if (!s) return [];
   const sketchTool = (t: { tool: SketchTool; icon: string; key?: string; main?: boolean }): SectorTool => ({
     key: t.tool,
     id: `sk-${t.tool}`,
@@ -434,12 +442,19 @@ function SketchTools() {
       onClick: () => c.updateSession(deleteSelection),
     },
   ] as SectorTool[]).filter((t) => t.key === 'construction' || t.key === 'delete' || allows(level, `sketch:${t.key as SketchTool}`));
+  return [
+    ...SKETCH_SECTORS.map((sec) => ({ name: sec.name, title: sec.title, fold: sec.fold, tools: sec.tools.filter((t) => allows(level, `sketch:${t.tool}`)).map(sketchTool) })),
+    { name: 'Modifier', title: 'couper, décaler, construction, projeter et supprimer', fold: 2, tools: edit },
+  ];
+}
+
+function SketchTools() {
+  const sectors = useSketchSectors();
   return (
     <>
-      {SKETCH_SECTORS.map((sec) => (
-        <Sector key={sec.name} name={sec.name} title={sec.title} fold={sec.fold} tools={sec.tools.filter((t) => allows(level, `sketch:${t.tool}`)).map(sketchTool)} />
+      {sectors.map((sec) => (
+        <Sector key={sec.name} name={sec.name} title={sec.title} fold={sec.fold} tools={sec.tools} />
       ))}
-      <Sector name="Modifier" title="couper, décaler, construction, projeter et supprimer" fold={2} tools={edit} />
     </>
   );
 }

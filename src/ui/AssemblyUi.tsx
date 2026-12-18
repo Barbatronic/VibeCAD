@@ -3,6 +3,7 @@
  * liaisons, réglages de la liaison choisie (type, curseurs, limites). Voir docs/assemblage.md.
  */
 import type { Workspace } from '../app/state';
+import type { Availability } from '../app/availability';
 import { allows } from '../app/levels';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { clampToLimits, JOINT_ISSUE_MESSAGES, jointFreedoms } from '../app/assembly';
@@ -15,7 +16,7 @@ import { NumberInput } from './components/number-input';
 import { Icon } from './icons';
 import { FastenerList, FastenerMenu, FastenerModePanel, FastenerPanel } from './FastenerUi';
 import { CouplingList, CouplingPanel } from './CouplingUi';
-import { ToolGroup } from './ToolSectors';
+import { ToolGroup, type SectorTool } from './ToolSectors';
 import { MaterialsToggle } from './MaterialsUi';
 import { subassemblyContains, subassemblyContent, subassemblyList } from '../domain/subassemblies';
 
@@ -219,11 +220,13 @@ function CollisionReport() {
   );
 }
 
-export function AssemblyTools() {
+/** Outils de l'assemblage (barre d'outils et menu rond), par groupe. */
+export function useAssemblyTools() {
   const c = useController();
   const s = useAppState(
     (st) => ({
       joint: st.mode.kind === 'joint',
+      fastener: st.mode.kind === 'fastener',
       hand: st.assemblyHand,
       collisions: st.collisionCheck,
       exploded: st.explode > 0,
@@ -233,6 +236,111 @@ export function AssemblyTools() {
     }),
     (a, b) => JSON.stringify(a) === JSON.stringify(b),
   );
+  const atLeast = (n: number, reason: string): Availability => (s.count >= n ? { ok: true } : { ok: false, reason });
+  const tool = (t: Omit<SectorTool, 'menuId' | 'id'> & { id?: string }): SectorTool => ({ id: t.id ?? `as-${t.key}`, menuId: `as-menu-${t.key}`, ...t });
+  // Insérer et Visserie : listes déroulantes de la barre (le menu rond les ouvre).
+  const openMenu = (id: string) => () => requestAnimationFrame(() => document.getElementById(id)?.click());
+  return {
+    insert: tool({ key: 'insert', icon: 'part', label: 'Insérer', hint: 'Insérer une pièce du projet dans l’assemblage', main: true, onClick: openMenu('as-insert') }),
+    fastener: tool({
+      key: 'fastener',
+      icon: 'screw',
+      label: 'Visserie',
+      hint: 'Poser des vis, écrous, rondelles et inserts dans les trous des pièces',
+      pressed: s.fastener,
+      availability: atLeast(1, 'Insérez d’abord une pièce percée.'),
+      main: true,
+      onClick: s.fastener ? () => c.cancelFastener() : openMenu('as-fastener'),
+    }),
+    hand: tool({
+      key: 'hand',
+      icon: 'hand',
+      label: 'Main',
+      hint: 'Main : attraper une pièce et la faire bouger à la souris, selon sa liaison (tourner, glisser, pencher)',
+      pressed: s.hand,
+      main: true,
+      onClick: () => c.toggleAssemblyHand(),
+    }),
+    joint: tool({
+      key: 'joint',
+      icon: 'pivot',
+      label: 'Liaison',
+      hint: 'Relier deux pièces : cliquez un repère sur la pièce qui bouge, puis sur la pièce de référence',
+      pressed: s.joint,
+      availability: atLeast(2, 'Insérez d’abord au moins deux pièces.'),
+      main: true,
+      onClick: () => {
+        c.toggleAssemblyHand(false);
+        if (s.joint) c.cancelJoint();
+        else c.startJoint();
+      },
+    }),
+    measure: tool({
+      key: 'measure',
+      icon: 'measure',
+      label: 'Mesurer',
+      hint: 'Mesurer une arête, une face, ou la distance entre deux éléments de l’assemblage',
+      pressed: s.measure,
+      availability: atLeast(1, 'L’assemblage est vide.'),
+      main: true,
+      onClick: () => (s.measure ? c.exitMeasure() : c.startMeasure()),
+    }),
+    collisions: tool({
+      key: 'collisions',
+      icon: 'collision',
+      label: 'Collisions',
+      hint: 'Collisions : signaler en rouge les pièces qui se rentrent dedans (un simple contact n’est pas une collision)',
+      pressed: s.collisions,
+      availability: atLeast(2, 'Insérez d’abord au moins deux pièces.'),
+      main: true,
+      onClick: () => c.toggleCollisions(),
+    }),
+    explode: tool({
+      key: 'explode',
+      icon: 'explode',
+      label: 'Éclater',
+      hint: 'Vue éclatée : écarter les pièces pour voir comment elles s’emboîtent (le projet ne change pas)',
+      pressed: s.exploded,
+      availability: atLeast(2, 'Insérez d’abord au moins deux pièces.'),
+      main: true,
+      onClick: () => c.setExplode(s.exploded ? 0 : 0.6),
+    }),
+    remove: tool({
+      key: 'delete',
+      icon: 'trash',
+      label: 'Supprimer',
+      shortcut: 'Suppr',
+      availability: s.sel ? { ok: true } : { ok: false, reason: 'Sélectionnez une pièce insérée, une liaison ou de la visserie.' },
+      main: true,
+      onClick: () =>
+        s.sel?.kind === 'joint'
+          ? c.removeJoint(s.sel.id)
+          : s.sel?.kind === 'fasteners'
+            ? c.removeFasteners(s.sel.ids)
+            : s.sel?.kind === 'coupling'
+              ? c.removeCoupling(s.sel.id)
+              : s.sel
+                ? c.removeInstance(s.sel.id)
+                : undefined,
+    }),
+    export: tool({
+      key: 'export',
+      icon: 'export',
+      label: 'Exporter',
+      hint: 'Exporter l’assemblage : STEP (FreeCAD), 3MF (impression 3D) ou GLB (3D pour le web, visserie comprise)',
+      availability: atLeast(1, 'L’assemblage est vide.'),
+      main: true,
+      onClick: () => c.showExportDialog(),
+    }),
+  };
+}
+
+function Tool({ t, noId = false }: { t: SectorTool; noId?: boolean }) {
+  return <ToolButton id={noId ? undefined : t.id} icon={t.icon} label={t.label} hint={t.hint} shortcut={t.shortcut} pressed={t.pressed} availability={t.availability} onClick={t.onClick} />;
+}
+
+export function AssemblyTools() {
+  const t = useAssemblyTools();
   return (
     <>
       <ToolGroup name="Insérer">
@@ -240,85 +348,19 @@ export function AssemblyTools() {
         <FastenerMenu />
       </ToolGroup>
       <ToolGroup name="Assembler">
-        <ToolButton
-          id="as-hand"
-          icon="hand"
-          label="Main"
-          hint="Main : attraper une pièce et la faire bouger à la souris, selon sa liaison (tourner, glisser, pencher)"
-          pressed={s.hand}
-          onClick={() => c.toggleAssemblyHand()}
-        />
-        <ToolButton
-          id="as-joint"
-          icon="pivot"
-          label="Liaison"
-          hint="Relier deux pièces : cliquez un repère sur la pièce qui bouge, puis sur la pièce de référence"
-          pressed={s.joint}
-          availability={s.count >= 2 ? { ok: true } : { ok: false, reason: 'Insérez d’abord au moins deux pièces.' }}
-          onClick={() => {
-            c.toggleAssemblyHand(false);
-            if (s.joint) c.cancelJoint();
-            else c.startJoint();
-          }}
-        />
+        <Tool t={t.hand} />
+        <Tool t={t.joint} />
       </ToolGroup>
       <ToolGroup name="Vérifier">
-        <ToolButton
-          id="as-measure"
-          icon="measure"
-          label="Mesurer"
-          hint="Mesurer une arête, une face, ou la distance entre deux éléments de l’assemblage"
-          pressed={s.measure}
-          availability={s.count >= 1 ? { ok: true } : { ok: false, reason: 'L’assemblage est vide.' }}
-          onClick={() => (s.measure ? c.exitMeasure() : c.startMeasure())}
-        />
-        <ToolButton
-          id="as-collisions"
-          icon="collision"
-          label="Collisions"
-          hint="Collisions : signaler en rouge les pièces qui se rentrent dedans (un simple contact n’est pas une collision)"
-          pressed={s.collisions}
-          availability={s.count >= 2 ? { ok: true } : { ok: false, reason: 'Insérez d’abord au moins deux pièces.' }}
-          onClick={() => c.toggleCollisions()}
-        />
-        <ToolButton
-          id="as-explode"
-          icon="explode"
-          label="Éclater"
-          hint="Vue éclatée : écarter les pièces pour voir comment elles s’emboîtent (le projet ne change pas)"
-          pressed={s.exploded}
-          availability={s.count >= 2 ? { ok: true } : { ok: false, reason: 'Insérez d’abord au moins deux pièces.' }}
-          onClick={() => c.setExplode(s.exploded ? 0 : 0.6)}
-        />
+        <Tool t={t.measure} />
+        <Tool t={t.collisions} />
+        <Tool t={t.explode} />
       </ToolGroup>
       <ToolGroup name="Modifier">
-        <ToolButton
-          icon="trash"
-          label="Supprimer"
-          shortcut="Suppr"
-          availability={s.sel ? { ok: true } : { ok: false, reason: 'Sélectionnez une pièce insérée, une liaison ou de la visserie.' }}
-          onClick={() =>
-            s.sel?.kind === 'joint'
-              ? c.removeJoint(s.sel.id)
-              : s.sel?.kind === 'fasteners'
-                ? c.removeFasteners(s.sel.ids)
-                : s.sel?.kind === 'coupling'
-                  ? c.removeCoupling(s.sel.id)
-                  : s.sel
-                    ? c.removeInstance(s.sel.id)
-                    : undefined
-          }
-        />
+        <Tool t={t.remove} noId />
       </ToolGroup>
       <ToolGroup name="Exporter">
-        <ToolButton
-          id="as-export"
-          icon="export"
-          label="Exporter"
-          hint="Exporter l’assemblage : STEP (FreeCAD), 3MF (impression 3D) ou GLB (3D pour le web, visserie comprise)"
-          availability={s.count ? { ok: true } : { ok: false, reason: 'L’assemblage est vide.' }}
-          onClick={() => c.showExportDialog()}
-        />
+        <Tool t={t.export} />
       </ToolGroup>
       <ToolGroup name="Afficher">
         <MaterialsToggle id="as-materials" />
