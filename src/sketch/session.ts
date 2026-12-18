@@ -338,7 +338,7 @@ export function createSession(args: {
     dof: res.dof,
     freeEntities: Array.from(res.freeEntities),
     converged: res.converged,
-    tool: args.sketch.entities.length === 0 ? 'rectangle' : 'select',
+    tool: 'select',
     start: null,
     arc: null,
     arc3: null,

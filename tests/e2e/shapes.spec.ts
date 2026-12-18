@@ -5,6 +5,8 @@ test('polygone régulier et oblong tapés au clavier, puis extrudés au volume e
   await openApp(page);
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
 

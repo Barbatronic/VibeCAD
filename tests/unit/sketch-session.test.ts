@@ -46,7 +46,8 @@ const click = (s: SketchSession, x: number, y: number, opts = {}) => pointerDown
 describe('session d’esquisse (parcours de la plaque)', () => {
   it('dessine un rectangle depuis l’origine en tapant 60 et 30', () => {
     let s = newSession();
-    expect(s.tool).toBe('rectangle');
+    expect(s.tool).toBe('select');
+    s = setTool(s, 'rectangle');
     s = click(s, 0.2, -0.3); // accroché à l'origine
     expect(s.start?.kind).toBe('origin');
     s = pointerMove(s, { x: 40, y: 20 });
@@ -95,7 +96,7 @@ describe('session d’esquisse (parcours de la plaque)', () => {
   });
 
   it('refuse une cote redondante en gardant la saisie, et accepte une modification', () => {
-    let s = newSession();
+    let s = setTool(newSession(), 'rectangle');
     s = click(s, 0, 0);
     s = setInputValue(s, 0, '60');
     s = setInputValue(s, 1, '30');
@@ -127,7 +128,7 @@ describe('session d’esquisse (parcours de la plaque)', () => {
   });
 
   it('montre la cote en cours de saisie avec la valeur tapée', () => {
-    let s = newSession();
+    let s = setTool(newSession(), 'rectangle');
     s = click(s, 0, 0);
     s = setInputValue(s, 0, '60');
     s = setInputValue(s, 1, '30');
@@ -147,7 +148,7 @@ describe('session d’esquisse (parcours de la plaque)', () => {
   });
 
   it('pose une cote pilotée qui suit la géométrie sans la contraindre', () => {
-    let s = newSession();
+    let s = setTool(newSession(), 'rectangle');
     s = click(s, 0, 0);
     s = setInputValue(s, 0, '60');
     s = setInputValue(s, 1, '30');

@@ -5,6 +5,8 @@ test('contour en « D » avec un arc tracé à la souris, puis extrusion au volu
   await openApp(page);
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
 
@@ -51,6 +53,8 @@ test('arc par 3 points (Maj+A) : départ, arrivée, passage, puis extrusion au v
   await openApp(page);
   await page.click('#tool-sketch');
   await page.getByRole('button', { name: /Plan XY/ }).click();
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
 

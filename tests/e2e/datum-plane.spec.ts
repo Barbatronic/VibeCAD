@@ -16,6 +16,8 @@ test('plan de construction : un plan au-dessus de la plaque sert de support à u
   await page.click('#tool-sketch');
   await page.locator('.plane-choice', { hasText: 'Plan 1' }).click();
   await expect.poll(async () => (await session(page))?.sketch.support.kind).toBe('datum');
+  await expect.poll(async () => (await session(page))?.tool).toBe('select');
+  await page.keyboard.press('r');
   await expect.poll(async () => (await session(page))?.tool).toBe('rectangle');
   await page.waitForTimeout(450);
   await clickSketch(page, 0.05, 0.05);
