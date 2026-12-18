@@ -34,15 +34,23 @@ export function defaultPatternSource(part: Part): string {
   return [...part.features].reverse().find((f) => PATTERN_SOURCE_TYPES.includes(f.type))?.id ?? '';
 }
 
+/** Esquisse proposée comme chemin : la dernière placée avant la répétition. */
+export function defaultPatternPath(part: Part, before?: string): string {
+  const own = before ? part.features.findIndex((f) => f.id === before) : -1;
+  const sketches = part.features.filter((f, i) => f.type === 'sketch' && (own < 0 || i < own));
+  return sketches.at(-1)?.id ?? '';
+}
+
 export const patternDefinition: FeatureDefinition<PatternFeature> = {
   type: 'pattern',
   label: 'Répétition',
   namePrefix: 'Répétition',
-  explanation: 'Répétition : refaire plusieurs fois la même étape (un trou, un plot…), en ligne, en grille ou en cercle.',
+  explanation: 'Répétition : refaire plusieurs fois la même étape (un trou, un plot…), en ligne, en grille, en cercle ou le long d’un chemin.',
   icon: 'pattern',
   affectsSolid: true,
   dependencies: (feature) => {
     const p = feature.params;
+    if (p.kind === 'path') return Array.from(new Set([...patternSources(p), p.pathId ?? ''].filter(Boolean)));
     const edges = [p.axis, ...(p.second ? [p.second.axis] : [])].flatMap((a) => (a.kind === 'edge' ? [a.edge] : []));
     const datums = [p.axis, ...(p.second ? [p.second.axis] : [])].flatMap((a) => (a.kind === 'datum' ? [a.featureId] : []));
     return Array.from(new Set([...patternSources(p), ...edgeDependencies(edges), ...datums].filter(Boolean)));
@@ -67,6 +75,12 @@ export const patternDefinition: FeatureDefinition<PatternFeature> = {
           issues.push({ field: 'count2', message: `Pas plus de ${PATTERN_MAX_COPIES} exemplaires en tout.` });
         }
       }
+    } else if (p.kind === 'path') {
+      if (!p.pathId) issues.push({ field: 'pathId', message: 'Choisissez l’esquisse du chemin.' });
+      if (p.pathFit === false) {
+        const spacing = validatePatternSpacing(p.spacing);
+        if (spacing) issues.push({ field: 'spacing', message: spacing });
+      }
     } else {
       const angle = validatePatternAngle(p.angle);
       if (angle) issues.push({ field: 'angle', message: angle });
@@ -80,6 +94,7 @@ export const patternDefinition: FeatureDefinition<PatternFeature> = {
       const angle = p.angle >= 360 ? 'tour complet' : formatAngle(p.angle);
       return `${many}${p.count} × autour de ${describePatternAxis(p.axis)} (${angle})`;
     }
+    if (p.kind === 'path') return `${many}${p.count} × le long d’un chemin${p.pathFit === false ? ` (${formatLength(p.spacing)})` : ''}`;
     const first = `${p.count} × ${formatLength(p.spacing)}`;
     return `${many}${p.second ? `grille ${first} et ${p.second.count} × ${formatLength(p.second.spacing)}` : `${first} le long de ${describePatternAxis(p.axis)}`}`;
   },

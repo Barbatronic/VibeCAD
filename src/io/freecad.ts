@@ -109,7 +109,7 @@ function nativeFeature(f: Feature, inBody: ReadonlySet<Id>): boolean {
     case 'hole':
       return true;
     case 'pattern':
-      return !f.params.second && patternSources(f.params).every((id) => inBody.has(id));
+      return f.params.kind !== 'path' && !f.params.second && patternSources(f.params).every((id) => inBody.has(id));
     case 'mirror':
       // Variante symétrique d'une autre pièce : reprise comme forme figée.
       return f.params.source.kind === 'part' || (f.params.source.kind === 'feature' && mirrorSources(f.params).every((id) => inBody.has(id)));
