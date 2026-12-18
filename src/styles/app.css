@@ -7092,3 +7092,130 @@ button.versions-conflict-name:hover {
 .fixed-row .field-help {
   margin: 0;
 }
+
+/* Menu rond (touche Q) : outils autour du pointeur, choisis à la direction. */
+.radial-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  cursor: default;
+}
+.radial {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.radial-ring {
+  position: absolute;
+  left: calc(-1 * var(--radial-r) - 30px);
+  top: calc(-1 * var(--radial-r) - 30px);
+  width: calc(2 * var(--radial-r) + 60px);
+  height: calc(2 * var(--radial-r) + 60px);
+  border-radius: 50%;
+  background: radial-gradient(circle, transparent calc(var(--radial-r) - 30px), color-mix(in srgb, var(--surface) 82%, transparent) calc(var(--radial-r) - 29px));
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-2);
+  animation: radial-in 0.09s ease-out;
+}
+.radial-item {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: transform 0.06s, background 0.06s;
+}
+.radial-item svg {
+  width: 20px;
+  height: 20px;
+}
+.radial-item.is-on {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.radial-item.is-hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  transform: scale(1.15);
+}
+.radial-item.is-off {
+  opacity: 0.4;
+}
+.radial-item.is-off.is-hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+}
+.radial-key {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  min-width: 15px;
+  padding: 0 3px;
+  font: 600 10px/15px var(--font-ui);
+  text-align: center;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.radial-item.is-hover .radial-key {
+  color: var(--text);
+}
+.radial-center {
+  position: absolute;
+  left: -58px;
+  top: -58px;
+  width: 116px;
+  height: 116px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.25;
+  pointer-events: none;
+}
+.radial-center strong {
+  font-weight: 600;
+}
+.radial-reason {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.radial-dots {
+  display: flex;
+  gap: 4px;
+}
+.radial-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+.radial-dots i.is-on {
+  background: var(--accent);
+}
+@keyframes radial-in {
+  from {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .radial-ring {
+    animation: none;
+  }
+}
