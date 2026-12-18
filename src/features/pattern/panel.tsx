@@ -112,7 +112,7 @@ export function PatternPanel(props: FeaturePanelProps<PatternFeature>) {
               </option>
             ))}
           </select>
-          <span class="field-help">Une esquisse dont les lignes, arcs ou courbes se suivent bout à bout. L’original est au début du chemin.</span>
+          <span class="field-help">Une esquisse dont les lignes, arcs ou courbes se suivent bout à bout. Les exemplaires partent du point du chemin le plus proche de l’étape répétée.</span>
         </div>
       ) : null}
       {onPath ? null : <AxisField
@@ -160,7 +160,7 @@ export function PatternPanel(props: FeaturePanelProps<PatternFeature>) {
         )}
       <label class="checkbox-row">
         <input type="checkbox" checked={p.reversed} onChange={() => update((x) => withParams(x, { reversed: !x.params.reversed }))} />
-        <span>{onPath ? 'Partir de l’autre bout' : p.kind === 'linear' ? 'Dans l’autre sens' : 'Tourner dans l’autre sens'}</span>
+        <span>{onPath ? 'Suivre le chemin dans l’autre sens' : p.kind === 'linear' ? 'Dans l’autre sens' : 'Tourner dans l’autre sens'}</span>
       </label>
       {p.kind === 'linear' ? (
         <>

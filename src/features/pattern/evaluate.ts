@@ -4,7 +4,8 @@ import { issue, okStatus, type FeatureStatus } from '../../domain/status';
 import type { GeometryKernel, KernelShape } from '../../geometry/kernel';
 import { frameFromAxis, frameMatrix4, invertRigid4, multiply4, rotationZ4, translation4, type Mat4 } from '../../math/mat4';
 import { extractPath, PATH_MESSAGES } from '../../sketch/path';
-import { normalize3, scale3, sub3, type Vec3 } from '../../math/vec';
+import type { Frame3D } from '../../math/frame';
+import { dot3, normalize3, scale3, sub3, type Vec3 } from '../../math/vec';
 import { formatLength } from '../../domain/units';
 import type { FeatureEvaluator } from '../evaluation';
 import { patternDefinition } from './definition';
@@ -79,6 +80,12 @@ export function patternMatrices(
   return out;
 }
 
+/** Coordonnées dans le plan d'une esquisse d'un point de l'espace (projeté sur ce plan). */
+function toSketch(frame: Frame3D, p: Vec3): { x: number; y: number } {
+  const d = sub3(p, frame.origin);
+  return { x: dot3(d, frame.xAxis), y: dot3(d, frame.yAxis) };
+}
+
 type Placements = { placements: { index: number; matrix: Mat4 }[] } | { status: FeatureStatus };
 type Ctx = Parameters<FeatureEvaluator<PatternFeature>>[1];
 
@@ -96,7 +103,7 @@ function axisPlacements(feature: PatternFeature, ctx: Ctx): Placements {
 }
 
 /** Placements le long du chemin : lignes, arcs et courbes de l'esquisse `pathId` mis bout à bout. */
-function pathPlacements(feature: PatternFeature, ctx: Ctx): Placements {
+function pathPlacements(feature: PatternFeature, ctx: Ctx, original: KernelShape): Placements {
   const p = feature.params;
   const pathId = p.pathId ?? '';
   const sketch = ctx.sketches.get(pathId);
@@ -108,12 +115,17 @@ function pathPlacements(feature: PatternFeature, ctx: Ctx): Placements {
   const path = extractPath(sketch.evaluation.solved);
   if (!path.ok) return { status: issue(feature.id, 'error', 'INVALID_PARAMETER', { message: PATH_MESSAGES[path.reason], relatedFeatureId: pathId }) };
   const fit = p.pathFit !== false;
-  const stations = pathStations(path.segments, path.closed, { count: p.count, fit, spacing: p.spacing, reversed: p.reversed });
+  // La répétition part du point du chemin le plus proche du centre de la première étape répétée.
+  const box = ctx.kernel.analyze(original).bbox;
+  const anchor = box ? toSketch(frame, { x: (box.min.x + box.max.x) / 2, y: (box.min.y + box.max.y) / 2, z: (box.min.z + box.max.z) / 2 }) : undefined;
+  const stations = pathStations(path.segments, path.closed, { count: p.count, fit, spacing: p.spacing, reversed: p.reversed, ...(anchor ? { anchor } : {}) });
   if (!stations.ok) {
     const message =
       stations.reason === 'empty'
         ? PATH_MESSAGES.empty
-        : `Le chemin mesure ${formatLength(stations.length)} : trop court pour ${p.count} exemplaires espacés de ${formatLength(p.spacing)}. Réduisez l’espacement ou le nombre, ou répartissez-les sur toute la longueur.`;
+        : stations.reason === 'at-end'
+          ? 'L’étape répétée est au bout du chemin : cochez « Suivre le chemin dans l’autre sens ».'
+          : `Il reste ${formatLength(stations.length)} de chemin depuis l’étape répétée : trop court pour ${p.count} exemplaires espacés de ${formatLength(p.spacing)}. Réduisez l’espacement ou le nombre, répartissez-les sur toute la longueur, ou partez dans l’autre sens.`;
     return { status: issue(feature.id, 'error', 'INVALID_PARAMETER', { message, relatedFeatureId: pathId }) };
   }
   return { placements: pathMatrices(frame, stations.stations, p.pathAligned !== false) };
@@ -130,7 +142,7 @@ export const evaluatePattern: FeatureEvaluator<PatternFeature> = (feature, ctx) 
     sources.push({ id, ...tool });
   }
   const p = feature.params;
-  const resolved = p.kind === 'path' ? pathPlacements(feature, ctx) : axisPlacements(feature, ctx);
+  const resolved = p.kind === 'path' ? pathPlacements(feature, ctx, sources[0]!.shape) : axisPlacements(feature, ctx);
   if ('status' in resolved) return resolved;
   const placements = resolved.placements;
   const kernel = ctx.kernel;
