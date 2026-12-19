@@ -26,7 +26,7 @@ export function threadIssues(p: ThreadFeature['params']): ParamIssue[] {
   if (p.pitch !== undefined && !(p.pitch > 0)) issues.push({ field: 'pitch', message: 'Le pas doit être supérieur à 0 mm.' });
   if (issues.length > 0) return issues;
   const pitch = threadPitch(p);
-  if (pitch > p.diameter / 3) issues.push({ field: 'pitch', message: 'Le pas doit être au plus le tiers du diamètre (sinon le filet mange tout le noyau).' });
+  if (pitch > p.diameter / 3) issues.push({ field: 'pitch', message: 'Le pas doit être au plus le tiers du diamètre.' });
   else if (p.length < 2 * pitch) issues.push({ field: 'length', message: 'La longueur doit faire au moins deux pas.' });
   return issues;
 }

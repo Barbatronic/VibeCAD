@@ -63,7 +63,7 @@ export function ThreadPanel(props: FeaturePanelProps<ThreadFeature>) {
         label="Pas"
         value={draft.fields.pitch ?? ''}
         error={pitchIssue}
-        help={p.pitch === undefined ? `Pas ISO du Ø ${formatLength(p.diameter)} : ${formatLength(iso)}, il suit le diamètre tant qu’il n’est pas saisi.` : `Pas saisi (ISO : ${formatLength(iso)}) ; vider le champ pour revenir au pas ISO.`}
+        help={p.pitch === undefined ? `Pas ISO du Ø ${formatLength(p.diameter)}.` : `Vide : pas ISO (${formatLength(iso)}).`}
         selectOnFocus
         onInput={(t) => {
           // Champ vidé : retour au pas ISO, qui suit le diamètre.
@@ -89,8 +89,8 @@ export function ThreadPanel(props: FeaturePanelProps<ThreadFeature>) {
       <OperationField what="Le filetage" value={p.operation} onChange={(operation) => update((x) => withParams(x, { operation }))} />
       <p class="field-help">
         {p.operation === 'cut'
-          ? 'Taraudage : prévoir 0,3 à 0,5 mm de plus que la vis pour l’impression 3D.'
-          : `Fond de filet Ø ${formatLength(p.diameter - 2 * THREAD_DEPTH * threadPitch(p))}, bouts chanfreinés.`}
+          ? 'Impression 3D : 0,3 à 0,5 mm de plus que la vis.'
+          : `Fond de filet : Ø ${formatLength(p.diameter - 2 * THREAD_DEPTH * threadPitch(p))}.`}
       </p>
       <PreviewStatus status={props.status} kind={p.operation === 'cut' ? 'cut' : p.operation === 'common' ? 'modify' : 'add'} />
     </>
