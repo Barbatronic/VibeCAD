@@ -27,6 +27,7 @@ import type {
   FoldFeature,
   GearFeature,
   BeamFeature,
+  ThreadFeature,
   MoveFeature,
   HoleFeature,
   ServoFeature,
@@ -86,6 +87,7 @@ const FEATURE_PREFIX: Record<FeatureType, string> = {
   thicken: 'Épaisseur',
   gear: 'Engrenage',
   beam: 'Profilé',
+  thread: 'Filetage',
   move: 'Déplacement',
   hole: 'Perçage',
   servo: 'Cannelure servo',
@@ -370,7 +372,7 @@ export function nextFeatureName(part: Part, type: FeatureType): string {
 }
 
 export function newFeatureId(doc: CadDocument, type: FeatureType): Id {
-  const prefix = { sketch: 'sk', extrude: 'ex', pocket: 'po', engrave: 'gr', revolve: 're', 'imported-solid': 'im', fillet: 'fi', chamfer: 'ch', pattern: 'pa', mirror: 'mi', primitive: 'pr', shell: 'sh', loft: 'lo', sweep: 'sw', split: 'sp', draft: 'dp', thicken: 'th', gear: 'ge', beam: 'bm', move: 'mv', hole: 'ho', servo: 'sv', plane: 'pl', axis: 'ax', sheet: 'st', flange: 'fl', fold: 'fo', image: 'img' }[type];
+  const prefix = { sketch: 'sk', extrude: 'ex', pocket: 'po', engrave: 'gr', revolve: 're', 'imported-solid': 'im', fillet: 'fi', chamfer: 'ch', pattern: 'pa', mirror: 'mi', primitive: 'pr', shell: 'sh', loft: 'lo', sweep: 'sw', split: 'sp', draft: 'dp', thicken: 'th', gear: 'ge', beam: 'bm', thread: 'td', move: 'mv', hole: 'ho', servo: 'sv', plane: 'pl', axis: 'ax', sheet: 'st', flange: 'fl', fold: 'fo', image: 'img' }[type];
   return createId(prefix, allIds(doc));
 }
 
@@ -506,6 +508,15 @@ export function makeBeamFeature(doc: CadDocument, part: Part): BeamFeature {
     type: 'beam',
     name: nextFeatureName(part, 'beam'),
     params: { system: 'vslot', size: '2020', length: 200, axis: 'Z', position: { x: 0, y: 0, z: 0 }, operation: 'add' },
+  };
+}
+
+export function makeThreadFeature(doc: CadDocument, part: Part, operation: ThreadFeature['params']['operation'] = 'add'): ThreadFeature {
+  return {
+    id: newFeatureId(doc, 'thread'),
+    type: 'thread',
+    name: nextFeatureName(part, 'thread'),
+    params: { diameter: 8, length: 20, axis: 'Z', position: { x: 0, y: 0, z: 0 }, operation },
   };
 }
 

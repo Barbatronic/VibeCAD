@@ -53,6 +53,7 @@ export const CAPABILITY_LEVEL: Partial<Record<Capability, Level>> = {
   'feature:mirror': 'intermediaire',
   'feature:gear': 'intermediaire',
   'feature:servo': 'intermediaire',
+  'feature:thread': 'intermediaire',
   'feature:move': 'intermediaire',
   'feature:hole': 'intermediaire',
   'feature:plane': 'intermediaire',

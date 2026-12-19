@@ -30,6 +30,12 @@ export const DISPLAY_MESH = {
   minDeflection: 0.005,
   maxDeflection: 0.5,
   angularDeflection: 0.25,
+  /**
+   * Faces de filetage : un pas d'hélice de 1 mm fait vite des dizaines de tours, autant de bandes
+   * étroites et longues. Maillées plus grossièrement (une dizaine de segments par tour, flèche
+   * 2,5 fois plus grande), elles coûtent deux fois moins de triangles ; le solide n'y perd rien.
+   */
+  thread: { angularDeflection: 0.6, linearFactor: 2.5 },
 } as const;
 
 /** Qualité de maillage pour l'export STL (plus fine que l'affichage). */
