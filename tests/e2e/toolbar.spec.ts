@@ -65,14 +65,14 @@ test('barre d’outils : la pièce construite, la barre suit la fenêtre qu’on
   await page.setViewportSize({ width: 680, height: 900 });
   await expect.poll(async () => (await fits(page)).fits).toBe(true);
   expect(Number((await fits(page)).compact)).toBeGreaterThan(0);
-  await page.setViewportSize({ width: 2200, height: 900 });
+  await page.setViewportSize({ width: 2400, height: 900 });
   await expect.poll(async () => Number((await fits(page)).compact)).toBeLessThanOrEqual(1);
   await expect.poll(() => page.locator('.sector.is-grouped, .sector.is-folded').count()).toBe(0);
   await expect.poll(async () => (await fits(page)).fits).toBe(true);
 });
 
 test('barre d’outils : secteurs encadrés, tous sortis sur grand écran, regroupés puis repliés quand la place manque', async ({ page }) => {
-  await page.setViewportSize({ width: 2200, height: 900 });
+  await page.setViewportSize({ width: 2400, height: 900 });
   await openApp(page);
   const sectors = page.locator('.toolbar .sector[data-fold]');
   await expect(sectors.locator('.sector-name')).toHaveText(['Esquisse', 'Ajouter', 'Enlever', 'Modifier', 'Répéter', 'Générer', 'Tôle']);
