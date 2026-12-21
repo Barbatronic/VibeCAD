@@ -7,7 +7,7 @@ import type { FeatureStatus } from '../domain/status';
 import { definitionOf, featureDependencies, featureSummary } from '../features/registry';
 import { activeCount } from '../app/rollback';
 import { partLocked } from '../app/availability';
-import { closedDocument, subassemblyContains } from '../domain/subassemblies';
+import { closedDocument, subassemblyContains, subassemblyList } from '../domain/subassemblies';
 import { fixedInstanceId } from '../domain/document';
 import { ensembleParent, ensembleParts, ensemblePath } from '../domain/ensembles';
 import { useAppState, useController } from './context';
@@ -196,6 +196,11 @@ function PartsSection(props: { tabbed?: boolean }) {
   const [importMenu, setImportMenu] = useState<{ x: number; y: number } | null>(null);
   const importClosedAt = useRef(0);
   const ensembles = closed.subassemblies ?? NO_ENSEMBLES;
+  /** Ensemble ouvert dans un onglet (onglet Pièces) : la liste ne montre que lui. */
+  const tabEnsemble = useAppState((s) => s.ensembleTab);
+  const isolatedEnsemble = useAppState((s) => s.isolatedEnsembleId);
+  /** Ensemble seul dans la liste : celui ouvert dans l'assemblage, ou celui de l'onglet. */
+  const scope = asm ? openLevel : tabEnsemble && ensembles.some((e) => e.id === tabEnsemble) ? tabEnsemble : null;
   const canEnsemble = useAppState((s) => allows(s.level, 'workspace:assembly'));
   /** Contenu d'un niveau : l'assemblage principal (`null`) ou un ensemble. */
   const levelContent = (level: Id | null) => (level ? ensembles.find((e) => e.id === level) : closed.assembly) ?? { instances: [] as AssemblyInstance[], joints: [] };
@@ -541,6 +546,17 @@ function PartsSection(props: { tabbed?: boolean }) {
           </button>
         )}
         <span class="row-actions">
+          {g.kind === 'ensemble' && !asm && members.length > 0 && scope !== g.id ? (
+            <span class={`on-demand${isolatedEnsemble === g.id ? ' is-on' : ''}`}>
+              <IconButton
+                icon="isolate"
+                label={isolatedEnsemble === g.id ? 'Réafficher tout le projet' : `Isoler « ${g.name} » (masquer le reste du projet)`}
+                small
+                pressed={isolatedEnsemble === g.id}
+                onClick={() => c.toggleIsolateEnsemble(g.id)}
+              />
+            </span>
+          ) : null}
           <span class="on-demand">
             <IconButton
               icon="more"
@@ -739,7 +755,10 @@ function PartsSection(props: { tabbed?: boolean }) {
         >
           {fold
             ? shown.map((p) => partRow(p))
-            : [
+            : scope
+              ? // Ensemble ouvert : lui seul, le reste du projet n'est pas listé.
+                ensembles.filter((e) => e.id === scope).flatMap((e) => ensembleRows(e, 0))
+              : [
                 ...ensembles.filter((e) => !parentOf.get(e.id)).flatMap((e) => ensembleRows(e, 0)),
                 ...folders.flatMap((f) => {
                   // Filtre : un groupe dont le nom correspond montre tout son contenu.
@@ -748,9 +767,17 @@ function PartsSection(props: { tabbed?: boolean }) {
                   return q && inside.length === 0 && !whole ? [] : groupRow({ kind: 'folder', id: f.id, name: f.name }, inside);
                 }),
                 ...parts.filter((p) => groupOf(p) === '' && matches(p.name)).map((p) => partRow(p)),
-              ]}
+                ]}
         </ul>
         {q && !parts.some((p) => matches(p.name)) && ![...ensembles, ...folders].some((g) => matches(g.name)) ? <p class="empty-hint">Aucun résultat.</p> : null}
+        {!asm && isolatedEnsemble && ensembles.some((e) => e.id === isolatedEnsemble) ? (
+          <div class="isolate-banner" role="status">
+            <span>« {ensembles.find((e) => e.id === isolatedEnsemble)!.name} » est isolé : le reste du projet est caché.</span>
+            <Button small icon="eye" onClick={() => c.toggleIsolateEnsemble(isolatedEnsemble)}>
+              Tout réafficher
+            </Button>
+          </div>
+        ) : null}
         {isolated ? (
           <div class="isolate-banner" role="status">
             <span>
@@ -825,6 +852,8 @@ function PartsSection(props: { tabbed?: boolean }) {
           items={[
             { icon: 'rename', label: 'Renommer', shortcut: 'F2', action: () => setRenaming(menuEnsemble.id) },
             { icon: 'copy', label: 'Dupliquer (copie liée)', action: () => c.duplicateEnsemble(menuEnsemble.id) },
+            { icon: 'group', label: 'Ouvrir dans un onglet', action: () => c.openEnsembleTab(menuEnsemble.id) },
+            ...(asm ? [] : [{ icon: 'isolate', label: isolatedEnsemble === menuEnsemble.id ? 'Tout réafficher' : 'Isoler', action: () => c.toggleIsolateEnsemble(menuEnsemble.id) }]),
             { icon: 'pivot', label: 'Ouvrir dans l’assemblage', action: () => c.openEnsemble(menuEnsemble.id) },
             // Imbrication : dans un autre ensemble (pas dans lui-même ni dans ce qu'il contient).
             ...ensembles
@@ -1433,12 +1462,46 @@ function ModelTabs(props: { canParameters: boolean }) {
   );
 }
 
+/**
+ * Onglets du projet : le projet entier, puis chaque ensemble ouvert à part (liste et vue limitées à
+ * lui ; dans l'onglet Assemblage, l'ensemble ouvert). Absents tant qu'aucun ensemble n'est ouvert.
+ */
+function EnsembleTabs() {
+  const c = useController();
+  const tabs = useAppState((s) => s.ensembleTabs);
+  const current = useAppState((s) => s.ensembleTab);
+  const doc = useAppState((s) => s.doc);
+  const names = useMemo(() => new Map(subassemblyList(doc).map((e) => [e.id, e.name])), [doc]);
+  const shown = tabs.filter((id) => names.has(id));
+  if (shown.length === 0) return null;
+  return (
+    <div class="ensemble-tabs" role="tablist" aria-label="Onglets du projet">
+      <button type="button" role="tab" id="ensemble-tab-project" class={`ensemble-tab${current === null ? ' is-active' : ''}`} aria-selected={current === null} onClick={() => c.showEnsembleTab(null)}>
+        <Icon name="part" />
+        <span class="name">Projet</span>
+      </button>
+      {shown.map((id) => (
+        <span key={id} class={`ensemble-tab${current === id ? ' is-active' : ''}`}>
+          <button type="button" role="tab" class="ensemble-tab-open" aria-selected={current === id} title={names.get(id)} onClick={() => c.showEnsembleTab(id)}>
+            <Icon name="group" />
+            <span class="name">{names.get(id)}</span>
+          </button>
+          <button type="button" class="ensemble-tab-close" aria-label={`Fermer l’onglet « ${names.get(id)} »`} title="Fermer l’onglet" onClick={() => c.closeEnsembleTab(id)}>
+            <Icon name="close" />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function LeftPanel() {
   const workspace = useAppState((s) => s.workspace);
   const canParameters = useAppState((s) => allows(s.level, 'parameters'));
   return (
     <aside class="panel left-panel" aria-label={workspace === 'assembly' ? 'Assemblage' : workspace === 'simulation' ? 'Simulation' : workspace === 'render' ? 'Rendu' : workspace === 'versions' ? 'Versions' : 'Pièces et historique'}>
       <WidthHandle />
+      {workspace === 'assembly' || workspace === 'parts' ? <EnsembleTabs /> : null}
       {workspace === 'assembly' ? (
         <>
           <PartsSection />

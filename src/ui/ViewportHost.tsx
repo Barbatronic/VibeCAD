@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { leafFilter } from '../app/ensemble-scope';
 import { partShown, type AppState } from '../app/state';
 import type { Assembly, AssemblyFastener, HoleFeature, ImageFeature, Part, SketchFeature } from '../domain/model';
 import { holeCandidates } from '../features/hole/evaluate';
@@ -615,13 +616,15 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
   if (context) {
     // Exemplaires masqués dans l'arbre (ici ou dans un ensemble) : cachés aussi en contexte.
     const hiddenCopies = new Set([...(s.doc.assembly?.instances ?? []), ...(s.doc.subassemblies ?? []).flatMap((x) => x.instances)].filter((i) => i.hidden).map((i) => i.id));
+    // Ensemble ouvert dans un onglet ou isolé : un seul de ses exemplaires, sans le reste du projet.
+    const inScope = leafFilter(s, context.leaves.map((l) => l.key), context.instanceId || null);
     for (const leaf of context.leaves) {
       const part = s.doc.parts.find((p) => p.id === leaf.partId);
       const d = s.display[leaf.partId];
       parts.push({
         partId: `${CONTEXT_PREFIX}${leaf.key}`,
         ...lookOf(s, part, d?.mesh),
-        visible: (part ? partShown(s, part) : true) && !hiddenCopies.has(leaf.instanceId) && !leaf.member.some((id) => hiddenCopies.has(id)),
+        visible: (part ? partShown(s, part) : true) && inScope(leaf.key) && !hiddenCopies.has(leaf.instanceId) && !leaf.member.some((id) => hiddenCopies.has(id)),
         meshKey: d?.meshKey ?? null,
         mesh: d?.mesh ?? null,
         // Atténuées (cliquables pour poser une esquisse) ; transparentes pendant une opération.
@@ -1209,7 +1212,7 @@ export function ViewportHost() {
       const displayStyle = state.workspace === 'render' ? 'render' : state.displayStyle;
       return { ...built, displayStyle, render: renderSettings(state.doc.render), bare: state.workspace === 'render', edgeWidth: state.edgeWidth, zoomSpeed: state.zoomSpeed, ...(frame ? { frame } : {}) };
     },
-    [state.renderScenario, state.simulationPart, state.simulationRun, state.topologyRun, state.simulationDisplay, state.simulationDeformed, state.simulationAnimate, state.activePartId, state.doc, state.display, state.mode, state.selection, state.preview, state.fitRequest, state.workspace, state.assemblySelection, state.assemblyHand, state.fabricationTab, state.printPlate, state.printPlateId, state.printItem, state.printVariants, state.brush, state.mode.kind === 'joint' ? state.hover : null, state.section, state.sectionParts, state.showCentroid, state.unfolded, state.imageVersion, state.pendingImage, state.level, state.collisionCheck, state.collisions, state.isolatedPartId, state.explode, state.displayStyle, state.edgeWidth, state.zoomSpeed, state.colorMode, state.assemblyContext, state.mechanismHover, state.mechanismRun, state.mechanismTime, state.scenarioId, state.scenarioLive, state.scenarioTime, state.timelineBake, state.hoverPart, state.hoverJoint, state.sketchBase, state.showSketches, state.showDatums, state.versionView],
+    [state.renderScenario, state.simulationPart, state.simulationRun, state.topologyRun, state.simulationDisplay, state.simulationDeformed, state.simulationAnimate, state.activePartId, state.doc, state.display, state.mode, state.selection, state.preview, state.fitRequest, state.workspace, state.assemblySelection, state.assemblyHand, state.fabricationTab, state.printPlate, state.printPlateId, state.printItem, state.printVariants, state.brush, state.mode.kind === 'joint' ? state.hover : null, state.section, state.sectionParts, state.showCentroid, state.unfolded, state.imageVersion, state.pendingImage, state.level, state.collisionCheck, state.collisions, state.isolatedPartId, state.isolatedEnsembleId, state.ensembleTab, state.explode, state.displayStyle, state.edgeWidth, state.zoomSpeed, state.colorMode, state.assemblyContext, state.mechanismHover, state.mechanismRun, state.mechanismTime, state.scenarioId, state.scenarioLive, state.scenarioTime, state.timelineBake, state.hoverPart, state.hoverJoint, state.sketchBase, state.showSketches, state.showDatums, state.versionView],
   );
   const kernel = state.kernel;
   const session = state.mode.kind === 'sketch' ? state.mode.session : null;

@@ -1,4 +1,5 @@
 /** État global de l'application (interface). Le document en est la seule partie enregistrée. */
+import { partInScope } from './ensemble-scope';
 import type { SvgImportResult } from '../io/svg-import';
 import type { GrayImage } from '../io/trace-bitmap';
 import { DEFAULT_LIBRARIES, type LibraryCatalog } from './library';
@@ -310,6 +311,12 @@ export interface AppState {
    * des pièces, qui reste intacte ; un second clic revient exactement à l'affichage d'avant.
    */
   isolatedPartId: Id | null;
+  /** Ensemble isolé (onglet Pièces) : ses pièces seules sont affichées, comme `isolatedPartId`. */
+  isolatedEnsembleId: Id | null;
+  /** Ensembles ouverts dans des onglets du projet, dans l'ordre d'ouverture. */
+  ensembleTabs: Id[];
+  /** Onglet du projet affiché : un ensemble de `ensembleTabs`, ou null pour le projet entier. */
+  ensembleTab: Id | null;
   /** Incrémenté à l'arrivée des traits cachés exacts d'une mise en plan (l'affichage se refait). */
   drawingRevision: number;
   sectionParts: { key: string; parts: Record<Id, { mesh: MeshData | null; cutFaces: number[] }> } | null;
@@ -459,6 +466,9 @@ export function initialState(): AppState {
     sketchBase: null,
     imageVersion: 0,
     isolatedPartId: null,
+    isolatedEnsembleId: null,
+    ensembleTabs: [],
+    ensembleTab: null,
     drawingRevision: 0,
     collisionCheck: false,
     collisions: null,
@@ -532,8 +542,12 @@ export function initialState(): AppState {
 
 export const isDirty = (s: AppState) => s.project.savedRevision !== s.revision && (s.revision > 0 || s.project.savedRevision !== null);
 
-/** Pièce affichée dans l'onglet Pièces : la pièce isolée seule, sinon selon sa visibilité. */
-export function partShown(s: Pick<AppState, 'isolatedPartId' | 'doc'>, part: { id: Id; visible: boolean }): boolean {
+/**
+ * Pièce affichée dans l'onglet Pièces : la pièce isolée seule, sinon selon sa visibilité, et
+ * seulement celles de l'ensemble isolé ou ouvert dans un onglet.
+ */
+export function partShown(s: Pick<AppState, 'isolatedPartId' | 'doc' | 'isolatedEnsembleId' | 'ensembleTab'>, part: { id: Id; visible: boolean }): boolean {
   const isolated = s.isolatedPartId && s.doc.parts.some((p) => p.id === s.isolatedPartId) ? s.isolatedPartId : null;
-  return isolated ? part.id === isolated : part.visible;
+  if (isolated) return part.id === isolated;
+  return part.visible && partInScope(s, part.id);
 }

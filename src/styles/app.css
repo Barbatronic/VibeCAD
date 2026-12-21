@@ -5785,6 +5785,92 @@ option.is-unfit {
   text-transform: none;
 }
 
+/* Onglets du projet : le projet entier et les ensembles ouverts à part (comme des documents). */
+.ensemble-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 6px 8px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.ensemble-tab {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 180px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+button.ensemble-tab,
+.ensemble-tab-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.ensemble-tab {
+  border: 1px solid transparent;
+  border-bottom: 0;
+}
+
+.ensemble-tab .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ensemble-tab:hover {
+  color: var(--text);
+}
+
+.ensemble-tab.is-active {
+  margin-bottom: -1px;
+  border-color: var(--border);
+  border-top: 2px solid var(--accent);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.ensemble-tab-close {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.ensemble-tab-close:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ensemble-tab svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
 /* Volet de l'atelier Pièces en onglets : l'onglet choisi prend toute la hauteur. */
 .left-tabs {
   display: flex;

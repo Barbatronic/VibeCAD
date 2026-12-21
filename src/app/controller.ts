@@ -3,6 +3,7 @@
  * document (annulables), déclenche les recalculs dans le worker, gère les modes d'édition,
  * l'enregistrement, la sauvegarde automatique et les échanges de fichiers.
  */
+import { leafFilter, scopeEnsemble } from './ensemble-scope';
 import { emptyHistory, recordAction, redoAction, undoAction } from '../commands/history';
 import {
   addFeature,
@@ -896,6 +897,11 @@ export class AppController {
       const part = findPart(s.doc, sel.partId);
       if (!part || (sel.kind === 'feature' && !part.features.some((f) => f.id === sel.featureId))) patch.selection = null;
     }
+    // Onglets et isolement d'ensembles disparus (ensemble défait, annulation, autre projet).
+    const ensembles = new Set(subassemblyList(s.doc).map((e) => e.id));
+    if (s.ensembleTabs.some((id) => !ensembles.has(id))) patch.ensembleTabs = s.ensembleTabs.filter((id) => ensembles.has(id));
+    if (s.ensembleTab && !ensembles.has(s.ensembleTab)) patch.ensembleTab = null;
+    if (s.isolatedEnsembleId && !ensembles.has(s.isolatedEnsembleId)) patch.isolatedEnsembleId = null;
     if (Object.keys(patch).length > 0) this.set(patch);
   }
 
@@ -965,6 +971,9 @@ export class AppController {
       mode: model,
       selection: null,
       hover: null,
+      ensembleTabs: [],
+      ensembleTab: null,
+      isolatedEnsembleId: null,
       rollback: {},
       display: {},
       preview: null,
@@ -1150,7 +1159,60 @@ export class AppController {
   addPart(): void {
     if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
     const r = addPart(this.state.doc);
-    this.commit(r.doc, 'Ajouter une pièce', { activePartId: r.partId, selection: { kind: 'part', partId: r.partId } });
+    // Onglet d'un ensemble : la nouvelle pièce y entre (sinon elle serait cachée).
+    const scope = this.state.workspace === 'parts' ? scopeEnsemble(this.state) : null;
+    const doc = scope ? this.keepOpenLevel(movePartToEnsemble(r.doc, r.partId, scope)) : r.doc;
+    this.commit(doc, 'Ajouter une pièce', { activePartId: r.partId, selection: { kind: 'part', partId: r.partId } });
+  }
+
+  // ----- Onglets du projet : un ensemble ouvert à part (voir app/ensemble-scope.ts)
+
+  /** Ouvre l'ensemble dans un onglet (ou passe à son onglet s'il est déjà ouvert). */
+  openEnsembleTab(subId: Id): void {
+    if (!subassemblyList(this.state.doc).some((s) => s.id === subId)) return;
+    if (!this.state.ensembleTabs.includes(subId)) this.set({ ensembleTabs: [...this.state.ensembleTabs, subId] });
+    this.showEnsembleTab(subId);
+  }
+
+  /**
+   * Passe à un onglet : un ensemble (déjà ouvert), ou le projet entier (null). Onglet Assemblage :
+   * l'ensemble s'y ouvre ; onglet Pièces : sa pièce active devient une des siennes.
+   */
+  showEnsembleTab(subId: Id | null): void {
+    if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
+    if (subId && !this.state.ensembleTabs.includes(subId)) return;
+    this.set({ ensembleTab: subId, isolatedEnsembleId: null, isolatedPartId: null, assemblyContext: null, fitRequest: this.state.fitRequest + 1 });
+    if (this.state.workspace === 'assembly') {
+      if ((this.state.doc.editingSubassembly ?? null) !== subId) this.editSubassembly(subId, true);
+      return;
+    }
+    if (subId) this.activateScopePart(subId);
+  }
+
+  /** Ferme l'onglet d'un ensemble (le projet entier s'affiche s'il était au premier plan). */
+  closeEnsembleTab(subId: Id): void {
+    const tabs = this.state.ensembleTabs.filter((id) => id !== subId);
+    if (this.state.ensembleTab === subId) {
+      this.showEnsembleTab(null);
+      if (this.state.ensembleTab === subId) return;
+    }
+    this.set({ ensembleTabs: tabs });
+  }
+
+  /** Isole un ensemble (ses pièces seules sont affichées), ou revient à l'affichage d'avant. */
+  toggleIsolateEnsemble(subId: Id): void {
+    if (this.state.isolatedEnsembleId === subId) return this.set({ isolatedEnsembleId: null });
+    if (!subassemblyList(this.state.doc).some((s) => s.id === subId)) return;
+    this.set({ isolatedEnsembleId: subId, isolatedPartId: null, fitRequest: this.state.fitRequest + 1 });
+    if (this.state.mode.kind === 'model') this.activateScopePart(subId);
+  }
+
+  /** Pièce active hors de l'ensemble montré : la première de ses pièces le devient. */
+  private activateScopePart(subId: Id): void {
+    const inside = ensembleParts(this.state.doc, subId);
+    if (inside.has(this.state.activePartId)) return;
+    const first = this.state.doc.parts.find((p) => inside.has(p.id));
+    if (first) this.set({ activePartId: first.id, selection: null, assemblyContext: null });
   }
 
   /** Isoler une pièce (elle seule est affichée), ou revenir à l'affichage d'avant. */
@@ -1791,8 +1853,10 @@ export class AppController {
     if (ctx && ctx.partId === partId) {
       // Exemplaires masqués dans l'assemblage (eux-mêmes ou leur bloc) : pas proposés, comme dans la vue.
       const hiddenCopies = new Set([...(s.doc.assembly?.instances ?? []), ...(s.doc.subassemblies ?? []).flatMap((x) => x.instances)].filter((i) => i.hidden).map((i) => i.id));
+      const inScope = leafFilter(s, ctx.leaves.map((l) => l.key), ctx.instanceId || null);
       const neighbours = ctx.leaves.flatMap((leaf) => {
         const p = findPart(s.doc, leaf.partId);
+        if (!inScope(leaf.key)) return [];
         // Pièce masquée ou isolement d'une autre : les voisines cachées ne sont pas proposées.
         if (!p || p.id === partId || !partShown(s, p) || hiddenCopies.has(leaf.instanceId) || leaf.member.some((id) => hiddenCopies.has(id)) || leaf.moved || s.display[p.id]?.stale || partDependsOn(s.doc, p.id, partId)) return [];
         const local = frameInFrame(invertRigid4(leaf.reference), frame);
@@ -3719,6 +3783,10 @@ export class AppController {
     }
     // Hors parcours guidé : les parcours font insérer les pièces une à une.
     if (workspace === 'assembly' && !this.state.tutorial) this.placeMissingParts();
+    // Onglet d'un ensemble : il s'ouvre dans l'assemblage ; retour aux pièces : sa pièce active.
+    const tab = this.state.ensembleTab;
+    if (workspace === 'assembly' && tab && this.state.doc.editingSubassembly !== tab) this.editSubassembly(tab, true);
+    if (workspace === 'parts' && tab) this.activateScopePart(tab);
     // Pièce active posée à l'instant : son exemplaire devient la sélection.
     if (switching && workspace === 'assembly' && !this.state.assemblySelection) {
       const follow2 = this.followSelection('assembly');
@@ -5457,12 +5525,15 @@ export class AppController {
   }
 
   /** Ouvre un sous-assemblage pour le modifier, ou revient à l'assemblage principal (`null`). */
-  editSubassembly(id: Id | null): void {
+  editSubassembly(id: Id | null, fromTab = false): void {
     if (this.animation) this.stopJointAnimation();
     const doc = id ? openSubassembly(this.state.doc, id) : closedDocument(this.state.doc);
-    if (doc === this.state.doc) return;
+    // L'ensemble ouvert a son onglet (le principal : l'onglet du projet entier).
+    const tabs = !fromTab && id && !this.state.ensembleTabs.includes(id) ? { ensembleTabs: [...this.state.ensembleTabs, id] } : {};
+    const tab = fromTab ? {} : { ensembleTab: id, isolatedEnsembleId: null };
+    if (doc === this.state.doc) return this.set({ ...tabs, ...tab });
     // Simple changement de vue : ni action dans l'historique, ni modification du projet.
-    this.set({ doc, assemblySelection: null, mode: model, explode: 0, collisions: null, fitRequest: this.state.fitRequest + 1 });
+    this.set({ doc, assemblySelection: null, mode: model, explode: 0, collisions: null, fitRequest: this.state.fitRequest + 1, ...tabs, ...tab });
   }
 
   renameSubassemblyTo(id: Id, name: string): void {

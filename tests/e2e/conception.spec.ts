@@ -237,3 +237,59 @@ test('cache des formes : un projet lourd rouvert reprend ses pièces sans rejoue
   expect(second.ms).toBeLessThan(first.ms / 3);
   console.log(`MG996R : ${Math.round(first.ms)} ms à froid, ${Math.round(second.ms)} ms depuis le cache`);
 });
+
+test('onglets du projet : un ensemble ouvert à part, liste et vue limitées à lui ; ensemble isolé', async ({ page }) => {
+  await openApp(page);
+  await buildPlateViaUi(page);
+  const first = await appState(page, (s) => s.doc.parts[0].id);
+  // Deux pièces : une dans « Ensemble 1 », l'autre libre dans le projet.
+  const ensemble = await page.evaluate((id) => {
+    const c = (window as any).vibecad.controller;
+    c.copyPart(id);
+    return c.createEnsemble(id);
+  }, first);
+  const tree = page.locator('.part-list');
+  // Objets visibles dans la vue (pièce elle-même, ou voisine placée par l'assemblage).
+  const visible = () => page.evaluate(() => [...(window as any).vibecad.controller.viewport.parts.values()].filter((v: any) => v.group.visible).length);
+  await expect(page.locator('.ensemble-tabs')).toHaveCount(0);
+
+  // Menu ⋯ de l'ensemble › Ouvrir dans un onglet : la liste ne montre que lui, la vue ses pièces.
+  await tree.locator('.folder-row', { hasText: 'Ensemble 1' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Ouvrir dans un onglet' }).click();
+  await expect(page.locator('.ensemble-tab.is-active')).toContainText('Ensemble 1');
+  await expect(tree.locator('.part-row:not(.copy-row)')).toHaveCount(1);
+  await expect.poll(visible).toBe(1);
+  // Une pièce ajoutée dans l'onglet entre dans l'ensemble.
+  await page.click('#part-add');
+  await expect.poll(() => appState(page, (s) => s.doc.subassemblies[0].instances.length)).toBe(2);
+  await page.keyboard.press('Control+z');
+  await page.screenshot({ path: 'test-results/onglet-ensemble.png' });
+
+  // Assembler : l'onglet ouvre l'ensemble, et l'arbre ne montre que lui.
+  await page.click('#tab-assembly');
+  await expect.poll(() => appState(page, (s) => s.doc.editingSubassembly ?? null)).toBe(ensemble);
+  await expect(tree.locator('.folder-row.is-ensemble')).toHaveCount(1);
+  await expect(tree.locator('.part-row:not(.copy-row)', { hasText: 'copie' })).toHaveCount(0);
+  // Onglet Projet : retour à l'assemblage principal, tout l'arbre.
+  await page.click('#ensemble-tab-project');
+  await expect.poll(() => appState(page, (s) => s.doc.editingSubassembly ?? null)).toBeNull();
+  await expect(tree.locator('.part-row:not(.copy-row)')).toHaveCount(2);
+  // Fil d'Ariane vers un ensemble : son onglet passe au premier plan.
+  await page.evaluate((id) => (window as any).vibecad.controller.editSubassembly(id), ensemble);
+  await expect(page.locator('.ensemble-tab.is-active')).toContainText('Ensemble 1');
+  await page.click('#as-back');
+  await expect(page.locator('#ensemble-tab-project')).toHaveClass(/is-active/);
+
+  // Modéliser : fermer l'onglet ; isoler l'ensemble cache le reste sans toucher aux yeux.
+  await page.click('#tab-parts');
+  await page.getByRole('button', { name: 'Fermer l’onglet « Ensemble 1 »' }).click();
+  await expect(page.locator('.ensemble-tabs')).toHaveCount(0);
+  await expect.poll(visible).toBe(2);
+  await tree.locator('.folder-row', { hasText: 'Ensemble 1' }).hover();
+  await page.getByRole('button', { name: 'Isoler « Ensemble 1 » (masquer le reste du projet)' }).click();
+  await expect.poll(visible).toBe(1);
+  await expect(page.locator('.isolate-banner')).toContainText('Ensemble 1');
+  expect(await appState(page, (s) => s.doc.parts.map((p: any) => p.visible))).toEqual([true, true]);
+  await page.locator('.isolate-banner').getByRole('button', { name: 'Tout réafficher' }).click();
+  await expect.poll(visible).toBe(2);
+});
