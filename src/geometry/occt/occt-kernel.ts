@@ -1848,7 +1848,10 @@ export class OcctKernel implements GeometryKernel {
       const pln = scope.track(adaptor.Plane());
       const loc = toVec(scope.track(pln.Location()));
       const axis = scope.track(pln.Axis());
-      const n = toVec(scope.track(axis.Direction()));
+      // Normale de la surface : XDir × YDir, soit l'axe du plan, ou son opposé quand le repère est
+      // indirect (face copiée par une symétrie).
+      const axisDir = toVec(scope.track(axis.Direction()));
+      const n = pln.Direct() ? axisDir : scale3(axisDir, -1);
       return { surface: 'plane', plane: { origin: loc, normal: reversed ? scale3(n, -1) : n } };
     }
     if (type === oc.GeomAbs_SurfaceType.GeomAbs_Cylinder) {

@@ -161,4 +161,26 @@ describe('symétrie', () => {
     const validate = new Ajv2020({ allErrors: true, strict: false }).compile(JSON.parse(readFileSync('docs/vibecad.schema.json', 'utf8')));
     expect(validate(JSON.parse(text)), JSON.stringify(validate.errors)).toBe(true);
   });
+
+  it('faces copiées : normales tournées vers l’extérieur de la matière', () => {
+    const { doc, ids } = buildPlateDocument();
+    const mirrored = withMirror(doc, ids.partId, { source: { kind: 'part' }, plane: { kind: 'plane', plane: 'YZ' } });
+    const { res, engine } = evaluate(mirrored);
+    const mirrorId = res.statuses.at(-1)!.featureId;
+    const mesh = engine.meshOf(res, { linearDeflection: 0.05, angularDeflection: 0.3 })!;
+    // Plaque d'origine 0 < x < 60, copie -60 < x < 0, 0 < y < 30, 0 < z < 5 : chaque face plane
+    // extérieure de la copie a sa normale vers l'extérieur de la boîte englobante.
+    const outward = (o: { x: number; y: number; z: number }, n: { x: number; y: number; z: number }) =>
+      (o.x - -30) * n.x * 2 + (o.y - 15) * n.y * 2 + (o.z - 2.5) * n.z * 12 > 0;
+    const copied = mesh.faces.filter((f) => f.plane && f.tags.some((t) => t.featureId === mirrorId));
+    expect(copied.length).toBeGreaterThan(3);
+    for (const f of copied) {
+      const k = mesh.indices[f.start]!;
+      const p = { x: mesh.positions[3 * k]!, y: mesh.positions[3 * k + 1]!, z: mesh.positions[3 * k + 2]! };
+      expect(outward(p, f.plane!.normal), JSON.stringify(f.tags)).toBe(true);
+    }
+    // Même normale par la recherche de face (esquisse posée sur une face copiée).
+    const top = kernel.findFacePlane(res.shape!, { featureId: mirrorId, role: 'end', entityId: `${ids.extrude}/` });
+    expect(top.status === 'found' && top.normal.z).toBeCloseTo(1, 9);
+  });
 });
