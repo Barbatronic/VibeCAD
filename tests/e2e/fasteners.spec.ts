@@ -96,6 +96,7 @@ test('visserie : vis et rondelle normalisées dans le trou, taille imposée par 
     return c.fastenerPlacement().matrices.get(c.state.doc.assembly.fasteners[0].id)[14];
   });
   expect(sunk).toBeCloseTo(5 + 1.6 - 1.5, 5);
+  await expect(page.locator('#fastener-offset')).toHaveValue('1,5');
   await page.locator('#fastener-offset').fill('0');
   await page.locator('#fastener-offset').press('Enter');
   await expect.poll(async () => (await fasteners(page))[0].offset).toBeUndefined();
