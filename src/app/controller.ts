@@ -5719,11 +5719,15 @@ export class AppController {
   }
 
   /** Modifie des éléments (un groupe identique) ; la longueur est ramenée à une longueur normalisée. */
-  updateFasteners(ids: readonly Id[], patch: Partial<Pick<AssemblyFastener, 'kind' | 'size' | 'length' | 'flip'>>, label: string): void {
+  updateFasteners(ids: readonly Id[], patch: Partial<Pick<AssemblyFastener, 'kind' | 'size' | 'length' | 'flip' | 'offset'>>, label: string): void {
     let doc = this.state.doc;
     for (const id of ids) {
       doc = updateFastener(doc, id, (f) => {
         let next: AssemblyFastener = { ...f, ...patch };
+        if (next.offset === 0 || next.offset === undefined) {
+          const { offset: _o, ...rest } = next;
+          next = rest;
+        }
         // Taille ou type changés : la taille est « forcée » si elle ne va pas dans le trou.
         if (patch.kind !== undefined || patch.size !== undefined) {
           const d = this.fastenerHoleDiameter(f);

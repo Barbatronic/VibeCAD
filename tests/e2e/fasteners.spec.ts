@@ -87,6 +87,18 @@ test('visserie : vis et rondelle normalisées dans le trou, taille imposée par 
   await expect(page.locator('#fastener-unfit')).toHaveAttribute('title', /M4 non adaptée au trou/);
   await page.locator('#fastener-size').selectOption('M6');
   await expect.poll(async () => (await fasteners(page))[0].forced).toBeUndefined();
+  // Enfoncement : la vis descend de 1,5 mm dans le trou (sa tête passe de 6,6 à 5,1) ; 0 retire le champ.
+  await page.locator('#fastener-offset').fill('1,5');
+  await page.locator('#fastener-offset').press('Enter');
+  await expect.poll(async () => (await fasteners(page))[0].offset).toBe(1.5);
+  const sunk = await page.evaluate(() => {
+    const c = (window as any).vibecad.controller;
+    return c.fastenerPlacement().matrices.get(c.state.doc.assembly.fasteners[0].id)[14];
+  });
+  expect(sunk).toBeCloseTo(5 + 1.6 - 1.5, 5);
+  await page.locator('#fastener-offset').fill('0');
+  await page.locator('#fastener-offset').press('Enter');
+  await expect.poll(async () => (await fasteners(page))[0].offset).toBeUndefined();
 
   // Nomenclature (Fabrication › Documents) : la pièce puis la visserie.
   await page.click('#tab-fabrication');

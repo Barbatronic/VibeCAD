@@ -4198,6 +4198,12 @@
               "forced": {
                 "type": "boolean",
                 "description": "Taille choisie à la main sans correspondre au diamètre du trou : pas signalée comme une erreur."
+              },
+              "offset": {
+                "type": "number",
+                "minimum": -1000,
+                "maximum": 1000,
+                "description": "Enfoncement (mm) le long de l'axe du trou : positif, plus loin dans le trou ; négatif, en ressort."
               }
             },
             "required": [

@@ -544,6 +544,8 @@ export function placeFasteners(assembly: Assembly, meshOf: (partId: Id) => MeshD
     const key = `${f.at.instanceId}|${JSON.stringify(f.at.edge)}|${f.flip ? 1 : 0}`;
     let offset = stacked.get(key) ?? 0;
     stacked.set(key, offset + stackHeight(f));
+    // Enfoncement réglé à la main : vers l'intérieur du trou (côté opposé à la tête).
+    offset -= f.offset ?? 0;
     // Tête fraisée posée sur un trou simple (pas dans sa fraisure) : la tête reste au-dessus.
     const t = fastenerType(f.kind);
     if (t.shape === 'countersunk' && matchCountersink(hole.diameter) !== f.size) offset += t.dims[f.size]!.k;

@@ -466,6 +466,11 @@ export interface AssemblyFastener {
    * peu juste, vis auto-taraudeuse…) : elle n'est pas signalée comme une erreur.
    */
   forced?: boolean;
+  /**
+   * Enfoncement (mm) le long de l'axe du trou : positif, l'élément entre plus loin dans le trou ;
+   * négatif, il en ressort. Absent : 0 (tête ou insert posé au bord du trou).
+   */
+  offset?: number;
 }
 
 /**

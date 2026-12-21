@@ -514,7 +514,9 @@ sans assemblage n'a pas ce champ. Détails : [assemblage.md](assemblage.md).
 `fasteners` (facultatif) : visserie normalisée posée sur le bord circulaire (`at.edge`) d'un trou
 d'une pièce insérée. `kind` : `iso4762` (vis CHC), `iso7380` (BHC), `iso10642` (FHC), `iso4017`
 (vis H), `iso4032` (écrou H), `iso7089` (rondelle plate) ; `size` de `M2` à `M12` ; `length` (mm,
-vis seulement) ; `flip` facultatif. Une taille absente de la norme ou une longueur non normalisée
+vis seulement) ; `flip` facultatif ; `offset` facultatif (ajouté le 21 décembre 2026) :
+enfoncement en mm le long de l'axe du trou, positif plus loin dans le trou, négatif en ressortant
+(absent : 0). Une taille absente de la norme ou une longueur non normalisée
 rend le fichier invalide ; un élément posé sur une pièce retirée est supprimé à la lecture (avec un
 avertissement).
 

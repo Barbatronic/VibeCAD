@@ -6,9 +6,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { FASTENER_ISSUE_MESSAGES, fastenerGroups, holeOf, sizesForHole } from '../app/fasteners';
 import { designation, FASTENER_TYPES, fastenerType, HOLES, INSERTS, lengthsOf, sizesOf, type FastenerKind, type MetricSize } from '../domain/fasteners';
-import { formatNumber } from '../domain/units';
+import { formatNumber, readNumber } from '../domain/units';
 import { useAppState, useController } from './context';
-import { Button, Callout, IconButton } from './components/controls';
+import { Button, Callout, IconButton, LengthField } from './components/controls';
 import { Icon } from './icons';
 
 const mm = (v: number) => `${formatNumber(v, 2)} mm`;
@@ -185,6 +185,8 @@ export function FastenerPanel({ ids }: { ids: string[] }) {
         size: first.size,
         length: first.length ?? null,
         flip: !!first.flip,
+        // Enfoncement commun au groupe (null : différent d'un élément à l'autre).
+        offset: items.every((f) => (f.offset ?? 0) === (first.offset ?? 0)) ? (first.offset ?? 0) : null,
         count: items.length,
         name: designation(first.kind, first.size, first.length),
         hole: holes[0]?.hole ?? null,
@@ -287,6 +289,7 @@ export function FastenerPanel({ ids }: { ids: string[] }) {
             {data.hole.depth > 0 ? `, profondeur ${mm(data.hole.depth)}` : ''}.
           </p>
         ) : null}
+        <FastenerOffsetField key={ids.join(',')} value={data.offset} onCommit={(offset) => c.updateFasteners(ids, { offset }, 'Régler l’enfoncement de la visserie')} />
         <label class="checkbox-row">
           <input type="checkbox" checked={data.flip} onChange={() => c.updateFasteners(ids, { flip: !data.flip }, 'Retourner la visserie')} />
           <span>Retourner (de l’autre côté du bord du trou)</span>
@@ -299,5 +302,41 @@ export function FastenerPanel({ ids }: { ids: string[] }) {
         </Button>
       </div>
     </>
+  );
+}
+
+/** Enfoncement (mm) le long de l'axe du trou, validé par Entrée ou en quittant le champ. */
+function FastenerOffsetField(props: { value: number | null; onCommit: (offset: number) => void }) {
+  const shown = props.value === null ? '' : formatNumber(props.value);
+  const [text, setText] = useState(shown);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setText(shown);
+    setError(null);
+  }, [shown]);
+  const commit = () => {
+    if (text.trim() === '' && props.value === null) return;
+    const v = readNumber(text.trim() === '' ? '0' : text);
+    if (v === null || Math.abs(v) > 1000) {
+      setError('Enfoncement invalide : un nombre en mm, par exemple 0,5 ou -1.');
+      return;
+    }
+    setError(null);
+    if (v !== props.value) props.onCommit(Math.round(v * 1000) / 1000);
+  };
+  return (
+    <div onFocusOut={commit}>
+      <LengthField
+        id="fastener-offset"
+        label="Enfoncement"
+        value={text}
+        error={error}
+        step={0.1}
+        min={-1000}
+        help={props.value === null ? 'Valeurs différentes dans la sélection.' : 'Positif : plus loin dans le trou.'}
+        onInput={setText}
+        onEnter={commit}
+      />
+    </div>
   );
 }
