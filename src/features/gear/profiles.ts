@@ -19,10 +19,10 @@ import type { BeltProfile } from '../../domain/model';
 export type { BeltProfile };
 
 const polar = (r: number, a: number): Vec2 => ({ x: r * Math.cos(a), y: r * Math.sin(a) });
-const inv = (a: number) => Math.tan(a) - a;
+export const inv = (a: number) => Math.tan(a) - a;
 
 /** Aire signée d'une boucle (échantillonnée) : sert aux contrôles et à l'aire de la région. */
-function loopArea(segments: readonly ProfileSegment[]): number {
+export function loopArea(segments: readonly ProfileSegment[]): number {
   const pts: Vec2[] = [];
   for (const s of segments) {
     if (s.kind === 'line') pts.push(s.start);
@@ -83,7 +83,7 @@ export function spurGeometry(module: number, teeth: number, pressureAngleDeg: nu
  * Développante de cercle de rayon de base rb, partant de l'angle β0 : point et dérivée pour le
  * paramètre de déroulement t (t = tan de l'angle de pression local).
  */
-function involute(rb: number, beta0: number, t: number): { p: Vec2; d: Vec2 } {
+export function involute(rb: number, beta0: number, t: number): { p: Vec2; d: Vec2 } {
   const a = beta0 + t;
   return {
     p: { x: rb * (Math.cos(a) + t * Math.sin(a)), y: rb * (Math.sin(a) - t * Math.cos(a)) },
@@ -106,7 +106,7 @@ function involuteBeziers(rb: number, beta0: number, t0: number, t1: number, piec
 }
 
 /** Symétrique d'un point par rapport à la droite d'angle c passant par l'origine. */
-function mirror(p: Vec2, c: number): Vec2 {
+export function mirror(p: Vec2, c: number): Vec2 {
   const cos = Math.cos(2 * c);
   const sin = Math.sin(2 * c);
   return { x: p.x * cos + p.y * sin, y: p.x * sin - p.y * cos };

@@ -62,6 +62,9 @@ import {
 } from '../kernel';
 import { Scope, withScope } from './scope';
 
+/** Tolérances successives de la couture d'une couronne (mm). */
+const SEW_TOLERANCES = [1e-4, 1e-3, 1e-2, 3e-2];
+
 const HASH_UPPER = 2147483647;
 const PLANE_TOL = 1e-6;
 
@@ -1012,6 +1015,123 @@ export class OcctKernel implements GeometryKernel {
 
   fuseMany(base: KernelShape, tools: readonly KernelShape[]): KernelShape {
     return this.boolean('fuse', base, tools);
+  }
+
+  sewRing(sectorIn: KernelShape, count: number, dropEntityIds: readonly string[]): KernelShape {
+    const base = asOcct(sectorIn);
+    const oc = this.oc;
+    return this.guard('couronne', () =>
+      withScope((scope) => {
+        const kept = base.faces.filter((f) => !f.tags.some((t) => t.entityId !== undefined && dropEntityIds.includes(t.entityId)));
+        // Point intérieur de chaque face gardée (milieu de son domaine) et type de sa surface : après
+        // la réunion des faces d'une même surface, ils retrouvent les étiquettes des morceaux.
+        const probes = kept.map((f) => {
+          const b = oc.BRepTools.UVBounds(f.face);
+          const surface = scope.track(new oc.BRepAdaptor_Surface(f.face, true));
+          const p = scope.track(surface.Value((b.UMin + b.UMax) / 2, (b.VMin + b.VMax) / 2));
+          return { x: p.X(), y: p.Y(), z: p.Z(), type: surface.GetType() };
+        });
+        const axis = scope.track(new oc.gp_Ax1(this.pnt(scope, { x: 0, y: 0, z: 0 }), this.dir(scope, { x: 0, y: 0, z: 1 })));
+        // Tolérance de couture : serrée d'abord, élargie si des bords restent libres. Les arêtes de
+        // coupe sur des surfaces gauches (dents spirales) ne se retrouvent parfois qu'à quelques
+        // centièmes de millimètre d'une copie à la suivante.
+        let sewing: InstanceType<OpenCascadeInstance['BRepBuilderAPI_Sewing']> | null = null;
+        let placed: { shape: TopoDS_Shape; tags: FaceTag[] }[] = [];
+        let shells: TopoDS_Shape[] = [];
+        for (const tolerance of SEW_TOLERANCES) {
+          const attempt = scope.track(new oc.BRepBuilderAPI_Sewing(tolerance, true, true, true, false));
+          placed = [];
+          for (let k = 0; k < count; k++) {
+            const trsf = scope.track(new oc.gp_Trsf());
+            trsf.SetRotation(axis, (2 * Math.PI * k) / count);
+            const loc = scope.track(new oc.TopLoc_Location(trsf));
+            for (const f of kept) {
+              const moved = scope.track(f.face.Moved(loc, false));
+              attempt.Add(moved);
+              placed.push({ shape: moved, tags: f.tags });
+            }
+          }
+          attempt.Perform(scope.track(new oc.Message_ProgressRange()));
+          if (attempt.NbFreeEdges() > 0) continue;
+          shells = this.explore(scope.track(attempt.SewedShape()), 'shell');
+          for (const sh of shells) scope.track(sh);
+          if (shells.length === 1) {
+            sewing = attempt;
+            break;
+          }
+        }
+        if (!sewing) throw new KernelError('Les copies du secteur ne se raccordent pas.');
+        const fix = scope.track(new oc.ShapeFix_Solid());
+        const solid = scope.track(fix.SolidFromShell(oc.TopoDS.Shell(shells[0]!)));
+        // Les morceaux d'une même surface (face d'appui, alésage, fond de creux…) redeviennent une face.
+        // Faces seulement : en réunissant aussi les arêtes, presque toutes les faces seraient refaites.
+        const unify = scope.track(new oc.ShapeUpgrade_UnifySameDomain(solid, false, true, false));
+        unify.Build();
+        const result = unify.Shape();
+        const faces = this.taggedFaces(result);
+        // Étiquettes : face recousue inchangée, sinon morceaux dont le point intérieur est sur elle.
+        const sewn = new Map<number, { shape: TopoDS_Shape; tags: FaceTag[] }[]>();
+        for (const p of placed) {
+          const shape = scope.track(sewing.Modified(p.shape));
+          const h = this.hash(shape);
+          sewn.set(h, [...(sewn.get(h) ?? []), { shape, tags: p.tags }]);
+        }
+        for (const f of faces) {
+          const same = sewn.get(f.hash)?.find((c) => c.shape.IsSame(f.face));
+          if (same) {
+            addTags(f.tags, same.tags);
+            continue;
+          }
+          const type = scope.track(new oc.BRepAdaptor_Surface(f.face, true)).GetType();
+          const box = scope.track(new oc.Bnd_Box());
+          oc.BRepBndLib.Add(f.face, box, false);
+          box.Enlarge(1e-3);
+          // Surface porteuse (non bornée) : la projection y est directe pour un plan, un cône… ; la
+          // boîte de la face écarte les morceaux posés ailleurs sur la même surface.
+          const surface = scope.track(oc.BRep_Tool.Surface(f.face));
+          kept.forEach((source, j) => {
+            const probe = probes[j]!;
+            if (probe.type !== type) return;
+            for (let k = 0; k < count; k++) {
+              const a = (2 * Math.PI * k) / count;
+              const q = this.pnt(scope, { x: probe.x * Math.cos(a) - probe.y * Math.sin(a), y: probe.x * Math.sin(a) + probe.y * Math.cos(a), z: probe.z });
+              if (box.IsOut(q)) continue;
+              const projection = scope.track(new oc.GeomAPI_ProjectPointOnSurf(q, surface));
+              if (projection.NbPoints() > 0 && projection.LowerDistance() < 1e-4) {
+                addTags(f.tags, source.tags);
+                return;
+              }
+            }
+          });
+        }
+        return new OcctShape(result, faces);
+      }),
+    );
+  }
+
+  group(shapesIn: readonly KernelShape[]): KernelShape {
+    const inputs = shapesIn.map(asOcct);
+    const oc = this.oc;
+    return this.guard('assemblage', () =>
+      withScope((scope) => {
+        const builder = scope.track(new oc.TopoDS_Builder());
+        const compound = new oc.TopoDS_Compound();
+        builder.MakeCompound(compound);
+        for (const s of inputs) builder.Add(compound, s.shape);
+        // Les faces du groupe sont celles des solides réunis : leurs étiquettes suivent.
+        const faces = this.taggedFaces(compound);
+        for (const f of faces) {
+          for (const s of inputs) {
+            const k = this.indexOfFace(s.faces, f.face);
+            if (k >= 0) {
+              addTags(f.tags, s.faces[k]!.tags);
+              break;
+            }
+          }
+        }
+        return new OcctShape(compound, faces);
+      }),
+    );
   }
 
   cutMany(base: KernelShape, tools: readonly KernelShape[]): KernelShape {

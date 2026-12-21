@@ -113,7 +113,11 @@ le projet avec son historique (esquisses cotées, étapes Part Design, paramètr
   **poulie crantée** pour courroie GT2 (pas 2, 3, 5 mm) ou T (T2.5, T5, T10) avec joues. Le panneau
   donne les diamètres et l'entraxe ; deux roues de même module engrènent (vérifié par le calcul :
   à l'entraxe théorique, elles ne se rentrent pas dedans). Profils de poulie approchés : impression
-  d'essai recommandée.
+  d'essai recommandée. **Engrenage conique** (renvoi d'angle à 90°) : pignon, roue ou les deux en
+  prise, dents droites ou spirales (angle et sens de spirale), largeur de denture, alésage, moyeu
+  et jeu ; profil de Tredgold (développante sur le cône complémentaire), flancs coniques qui passent
+  par le sommet commun, spirale logarithmique à angle constant. Le panneau donne les diamètres, les
+  angles des cônes et la hauteur du sommet au-dessus de la face d'appui (cote de montage).
 - **Cannelure servo** (secteur « Générer », niveau Intermédiaire) : l'empreinte crantée de l'axe
   d'un servomoteur et le trou de sa vis, pour imprimer un palonnier ou un bras qui se monte
   directement sur le servo. Elle se centre sur le bord rond d'un bossage ou d'un trou cliqué dans

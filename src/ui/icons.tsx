@@ -869,6 +869,15 @@ const PATHS: Record<string, JSX.Element> = {
       <path d="M2 18l1-4h2l1 4M8 18l1-4h2l1 4M14 18l1-4h2l1 4M20 18l1-4h1" />
     </>
   ),
+  /** Engrenage conique : pignon (de face) et roue (de profil) à 90°. */
+  'gear-bevel': (
+    <>
+      <path d="M3 21l3-9h6l3 9z" />
+      <path d="M5 16.5h8M4 19h10" />
+      <path d="M12 3l9 3v6l-9 3z" />
+      <path d="M15.5 4.2v9.6M18.5 5.2v7.6" />
+    </>
+  ),
   /** Courroie fermée autour de deux poulies. */
   'gear-belt': (
     <>

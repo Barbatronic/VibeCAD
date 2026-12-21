@@ -2120,7 +2120,7 @@
             },
             "params": {
               "type": "object",
-              "description": "Générateur : roue dentée droite (développante), crémaillère poulie crantée ou courroie fermée entre deux poulies, extrudé selon Z depuis position.",
+              "description": "Générateur : roue dentée droite (développante), crémaillère, poulie crantée, courroie fermée entre deux poulies (extrudés selon Z depuis position) ou engrenage conique à 90° (posé sur sa face d'appui en position, axe Z ; thickness : largeur de denture).",
               "required": [
                 "kind",
                 "module",
@@ -2140,7 +2140,8 @@
                     "spur",
                     "rack",
                     "pulley",
-                    "belt"
+                    "belt",
+                    "bevel"
                   ]
                 },
                 "module": {
@@ -2214,6 +2215,42 @@
                   "type": "number",
                   "exclusiveMinimum": 0,
                   "description": "Courroie : entraxe des deux poulies (mm), selon +X."
+                },
+                "bevelMember": {
+                  "enum": [
+                    "pinion",
+                    "wheel",
+                    "pair"
+                  ],
+                  "description": "Engrenage conique (axes à 90°) : le pignon (teeth dents), la roue (teeth2 dents) ou les deux en prise."
+                },
+                "spiralAngle": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 45,
+                  "description": "Engrenage conique : angle de spirale (°), 0 : dents droites."
+                },
+                "spiralHand": {
+                  "enum": [
+                    "left",
+                    "right"
+                  ],
+                  "description": "Engrenage conique : sens de la spirale du pignon (la roue a le sens opposé)."
+                },
+                "backlash": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Engrenage conique : jeu entre dents (mm, au grand bout)."
+                },
+                "hubLength": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Engrenage conique : longueur du moyeu sous la face d'appui (mm, 0 : aucun)."
+                },
+                "hubDiameter": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Engrenage conique : diamètre du moyeu (mm)."
                 }
               }
             }

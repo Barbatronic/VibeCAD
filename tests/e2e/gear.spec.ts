@@ -61,3 +61,24 @@ test('générateur : courroie fermée entre deux poulies, entraxe ajusté à un 
   await expect.poll(async () => (await lastFeature(page)).volume).toBeGreaterThan(100);
   expect(await lastFeature(page)).toMatchObject({ name: 'Courroie 1', kind: 'belt' });
 });
+
+test('générateur : engrenage conique, pignon droit puis paire spirale', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openApp(page);
+  await clickTool(page, 'tool-gear');
+  await page.getByRole('group', { name: 'Pièce à générer' }).getByRole('button', { name: 'Engrenage conique' }).click();
+  await expect(page.locator('.right-panel .panel-title')).toContainText('Engrenage conique 1');
+  // Rapport 1:2 par défaut (20 et 40 dents, module 1,5) : Ø primitif du pignon 30 mm.
+  await expect(page.locator('#draft-teeth2')).toHaveValue('40');
+  await expect(page.locator('#draft-gear-figures')).toContainText('Pignon : Ø primitif 30 mm');
+  await expect(page.getByText('Aperçu à jour')).toBeVisible({ timeout: 60_000 });
+  await page.screenshot({ path: 'tests/output/e2e-conique-pignon.png' });
+  await page.locator('#draft-member-pair').click();
+  await page.locator('#draft-teeth-spiral').click();
+  await expect(page.locator('#draft-spiralAngle')).toHaveValue('35');
+  await expect(page.getByText('Aperçu à jour')).toBeVisible({ timeout: 120_000 });
+  await page.screenshot({ path: 'tests/output/e2e-conique-paire-spirale.png' });
+  await page.getByRole('button', { name: 'Valider', exact: true }).click();
+  await expect.poll(async () => (await lastFeature(page)).volume, { timeout: 120_000 }).toBeGreaterThan(10_000);
+  expect(await lastFeature(page)).toMatchObject({ name: 'Engrenage conique 1', kind: 'bevel' });
+});

@@ -336,6 +336,21 @@ export interface GeometryKernel {
    * bien plus rapide qu'une suite d'opérations, chacune contre une pièce de plus en plus chargée.
    */
   fuseMany(base: KernelShape, tools: readonly KernelShape[]): KernelShape;
+  /**
+   * Solides réunis sans opération booléenne (un assemblage, chacun reste à part), étiquettes
+   * gardées. Ils ne doivent pas se rentrer dedans. Comme outil d'une opération, ses morceaux ne
+   * sont pas comparés entre eux : bien plus rapide quand ils ne se touchent pas (dents).
+   */
+  group(shapes: readonly KernelShape[]): KernelShape;
+  /**
+   * Couronne de `count` copies d'un secteur, tournées autour de l'axe Z (pas de 2π / count), sans
+   * opération booléenne : les faces de coupe du secteur (étiquetées `dropEntityIds`) sont retirées
+   * et les copies recousues bord à bord. Les copies doivent se raccorder bord à bord (secteur fermé
+   * par deux coupes qui se correspondent d'une copie à la suivante). Bien plus rapide qu'une suite
+   * d'unions (engrenages) ; les étiquettes du secteur passent à toutes ses copies. Couture à 0,1 µm,
+   * élargie jusqu'à 0,03 mm si les bords des copies ne se retrouvent pas (surfaces gauches).
+   */
+  sewRing(sector: KernelShape, count: number, dropEntityIds: readonly string[]): KernelShape;
   cutMany(base: KernelShape, tools: readonly KernelShape[]): KernelShape;
   /** Partie commune de deux solides (vide si ils ne font que se toucher). */
   common(a: KernelShape, b: KernelShape): KernelShape;

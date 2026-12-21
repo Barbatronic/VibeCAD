@@ -477,7 +477,7 @@ export function makePrimitiveFeature(doc: CadDocument, part: Part, shape: Primit
 }
 
 /** Nom par défaut d'un générateur, selon ce qu'il fabrique (« Roue dentée 1 », « Poulie 2 »…). */
-export const GEAR_NAMES: Record<GearKind, string> = { spur: 'Roue dentée', rack: 'Crémaillère', pulley: 'Poulie', belt: 'Courroie' };
+export const GEAR_NAMES: Record<GearKind, string> = { spur: 'Roue dentée', rack: 'Crémaillère', pulley: 'Poulie', belt: 'Courroie', bevel: 'Engrenage conique' };
 
 /** Premier nom libre « Roue dentée n », « Poulie n »… (`exceptId` : l'étape renommée elle-même). */
 export function gearName(part: Part, kind: GearKind, exceptId?: Id): string {

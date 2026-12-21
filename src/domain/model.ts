@@ -1306,8 +1306,11 @@ export interface MoveParams {
   copy: boolean;
 }
 
-/** Générateur : roue dentée droite (développante), crémaillère, ou poulie crantée. */
-export type GearKind = 'spur' | 'rack' | 'pulley' | 'belt';
+/** Générateur : roue dentée droite (développante), crémaillère, poulie crantée, courroie ou engrenage conique. */
+export type GearKind = 'spur' | 'rack' | 'pulley' | 'belt' | 'bevel';
+
+/** Engrenage conique : le pignon (`teeth` dents), la roue (`teeth2` dents) ou les deux en prise. */
+export type BevelMember = 'pinion' | 'wheel' | 'pair';
 
 /** Courroies crantées : GT2 (pas 2, 3, 5 mm) et T (pas 2,5, 5, 10 mm). */
 export type BeltProfile = 'GT2-2' | 'GT2-3' | 'GT2-5' | 'T2.5' | 'T5' | 'T10';
@@ -1335,6 +1338,21 @@ export interface GearParams {
    */
   teeth2?: number;
   centerDistance?: number;
+  /**
+   * Engrenage conique (kind `bevel`), axes à 90° : le pignon a `teeth` dents, la roue `teeth2` ;
+   * `thickness` est la largeur de denture, mesurée le long du cône. `module` : module au grand
+   * bout. La pièce est posée sur sa face d'appui (centre en `position`), dents vers +Z ; en paire,
+   * la roue engrène, son axe selon X passant par le sommet commun des cônes.
+   * `spiralAngle` (°, 0 : dents droites) et `spiralHand` (sens de la spirale du pignon, la roue a
+   * le sens opposé) ; `backlash` : jeu entre dents (mm, au grand bout) ; `hubLength` et
+   * `hubDiameter` : moyeu derrière la face d'appui (0 : aucun).
+   */
+  bevelMember?: BevelMember;
+  spiralAngle?: number;
+  spiralHand?: 'left' | 'right';
+  backlash?: number;
+  hubLength?: number;
+  hubDiameter?: number;
   position: { x: number; y: number; z: number };
   operation: VolumeOperation;
 }
