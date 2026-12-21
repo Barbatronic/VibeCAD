@@ -1,7 +1,9 @@
 import Ajv2020 from 'ajv/dist/2020';
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { addFeature, addPart, createDocument, findPart, makeExtrudeFeature, makeMirrorFeature, makePocketFeature, makeSketchFeature } from '../../src/domain/document';
+import { addFeature, addPart, createDocument, findPart, makeExtrudeFeature, makeFilletFeature, makeMirrorFeature, makePocketFeature, makeSketchFeature } from '../../src/domain/document';
+import { copyPartsInto } from '../../src/domain/part-copy';
+import type { EdgeRef } from '../../src/domain/model';
 import type { CadDocument, Id, MirrorParams, SketchFeature } from '../../src/domain/model';
 import { RecomputeEngine } from '../../src/features/engine';
 import type { GeometryKernel } from '../../src/geometry/kernel';
@@ -9,7 +11,7 @@ import { parseNativeFile, serializeDocument } from '../../src/io/native-format';
 import { addCircle, addRectangle } from '../../src/sketch/model';
 import { solveSketch } from '../../src/sketch/solver';
 import { getKernel } from '../helpers/kernel';
-import { buildPlateDocument, setDimension } from '../helpers/plate';
+import { buildPlateDocument, setDimension, topFrontEdge } from '../helpers/plate';
 
 let kernel: GeometryKernel;
 beforeAll(async () => {
@@ -182,5 +184,24 @@ describe('symétrie', () => {
     // Même normale par la recherche de face (esquisse posée sur une face copiée).
     const top = kernel.findFacePlane(res.shape!, { featureId: mirrorId, role: 'end', entityId: `${ids.extrude}/` });
     expect(top.status === 'found' && top.normal.z).toBeCloseTo(1, 9);
+  });
+
+  it('copie d’une pièce : un congé sur les faces d’une symétrie suit la copie', () => {
+    const { doc: base, ids } = buildPlateDocument();
+    let doc = withMirror(base, ids.partId, { source: { kind: 'part' }, plane: { kind: 'plane', plane: 'YZ' } });
+    const mirrorId = findPart(doc, ids.partId)!.features.at(-1)!.id;
+    // Arête du dessus de la copie, le long du bord avant (y = 0).
+    const front = topFrontEdge(doc, ids.sketch1, ids.extrude).faces[1].entityId;
+    const edge: EdgeRef = { faces: [{ featureId: mirrorId, role: 'end', entityId: `${ids.extrude}/` }, { featureId: mirrorId, role: 'side', entityId: `${ids.extrude}/${front}` }] };
+    doc = addFeature(doc, ids.partId, makeFilletFeature(doc, findPart(doc, ids.partId)!, [edge], 1));
+    const before = evaluate(doc).res;
+    expect(before.statuses.at(-1)!.state).toBe('ok');
+    // Copie dans un projet qui a déjà une pièce : identifiants renouvelés, congé toujours trouvé.
+    const copy = copyPartsInto(createDocument('Autre'), doc, [ids.partId]);
+    const copied = findPart(copy.doc, copy.partIds[0]!)!;
+    expect(JSON.stringify(copied)).not.toContain(ids.extrude);
+    const after = new RecomputeEngine(kernel, { get: () => undefined }).evaluateDocument(copy.doc).find((r) => r.partId === copied.id)!;
+    expect(after.statuses.map((s) => s.state)).toEqual(before.statuses.map((s) => s.state));
+    expect(after.analysis!.volume).toBeCloseTo(before.analysis!.volume, 6);
   });
 });
