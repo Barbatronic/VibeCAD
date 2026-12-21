@@ -145,8 +145,7 @@ textarea {
   /* Éléments posés sur la vue (boutons de vue, bandeau, coupe) : même verre. */
   .main .view-controls .cluster,
   .main .overlay-banner,
-  .main .section-panel,
-  .main .busy-indicator {
+  .main .section-panel {
     --surface: color-mix(in srgb, var(--surface-solid) var(--glass-alpha), transparent);
     --surface-2: color-mix(in srgb, var(--surface-2-solid) calc(var(--glass-alpha) + 8%), transparent);
     background: var(--glass-bg);
@@ -2702,30 +2701,10 @@ details.advanced summary {
   }
 }
 
-.busy-indicator {
-  position: absolute;
-  bottom: 12px;
-  right: calc(12px + var(--vp-inset-r));
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
-  font-size: 13px;
-  z-index: 5;
-}
-
-.busy-indicator .spinner {
-  width: 16px;
-  height: 16px;
-  border-width: 2px;
-}
-
 /* ------------------------------------------------------------------ Barre d'état */
 
 .statusbar {
+  position: relative;
   display: flex;
   align-items: center;
   /* Une seule ligne, hauteur fixe : un message plus long ne doit pas rétrécir la vue 3D (elle
@@ -2739,6 +2718,60 @@ details.advanced summary {
   border-top: 1px solid var(--border);
   font-size: 13.5px;
   color: var(--text-muted);
+}
+
+/* Témoin de calcul : barre qui défile sur le bord haut de la barre d'état, libellé en tête. */
+.statusbar .busy-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  pointer-events: none;
+}
+
+.statusbar .busy-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  background: var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 6px var(--accent);
+  animation: busy-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes busy-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+.statusbar .busy-status {
+  flex: none;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.statusbar .busy-status .spinner {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .statusbar .busy-bar::before {
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
 }
 
 .statusbar .help-text {

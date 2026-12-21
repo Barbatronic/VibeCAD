@@ -1373,11 +1373,6 @@ export function ViewportHost() {
             <span class="opening-percent">{Math.round(state.opening.progress * 100)} %</span>
           </div>
         </div>
-      ) : state.evaluating && kernel.status === 'ready' ? (
-        <div class="busy-indicator" role="status">
-          <span class="spinner" />
-          Calcul…
-        </div>
       ) : null}
       {kernel.status !== 'ready' ? (
         <div class="loading-overlay">

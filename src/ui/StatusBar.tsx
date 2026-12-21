@@ -87,6 +87,42 @@ function InstallButton() {
   );
 }
 
+/** Délai avant d'afficher le témoin : un calcul plus court ne ferait que clignoter. */
+const BUSY_DELAY_MS = 250;
+
+/**
+ * Témoin de calcul : une barre animée sur toute la largeur, au ras de la vue 3D, et un libellé
+ * avec le temps écoulé, en tête de la barre d'état. Le panneau de droite ne le cache jamais.
+ */
+function BusyStatus() {
+  const busy = useAppState((s) => s.evaluating && !s.opening && s.kernel.status === 'ready');
+  const [elapsed, setElapsed] = useState<number | null>(null);
+  useEffect(() => {
+    if (!busy) {
+      setElapsed(null);
+      return;
+    }
+    const start = performance.now();
+    const tick = () => {
+      const ms = performance.now() - start;
+      setElapsed(ms >= BUSY_DELAY_MS ? ms : null);
+    };
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+  if (elapsed === null) return null;
+  const seconds = Math.floor(elapsed / 1000);
+  return (
+    <>
+      <span class="busy-bar" aria-hidden="true" />
+      <span class="item busy-status" role="status" title="Le modèle est en cours de calcul ; vous pouvez continuer à travailler.">
+        <span class="spinner" />
+        Calcul en cours{seconds >= 1 ? ` · ${seconds} s` : '…'}
+      </span>
+    </>
+  );
+}
+
 function time(iso: string | null): string {
   if (!iso) return '';
   return new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -114,6 +150,7 @@ export function StatusBar() {
   );
   return (
     <footer class="statusbar">
+      <BusyStatus />
       <span class="help-text" aria-live="polite" title={text}>
         {text}
       </span>

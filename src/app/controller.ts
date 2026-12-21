@@ -2406,6 +2406,8 @@ export class AppController {
     const seq = ++this.previewSeq;
     // Un aperçu long devenu inutile (paramètres changés) n'empêche pas le suivant de partir.
     this.deps.client.abortPreview(3000);
+    // Témoin de calcul (barre d'état) pendant l'aperçu : un générateur lourd peut prendre plusieurs secondes.
+    if (!this.state.evaluating) this.set({ evaluating: true });
     try {
       const result = await this.deps.client.evaluate(this.previewDocument(draft), draft.feature.id);
       const now = this.state.mode;
@@ -2428,6 +2430,9 @@ export class AppController {
       this.set({ preview: { parts, tool }, evaluating: this.deps.client.busy });
     } catch (err) {
       this.toast('error', 'L’aperçu n’a pas pu être calculé.', { detail: (err as Error).message });
+    } finally {
+      // Aperçu abandonné ou en échec : le témoin suit le travail réellement en cours.
+      if (seq === this.previewSeq && this.state.evaluating && !this.deps.client.busy) this.set({ evaluating: false });
     }
   }
 
