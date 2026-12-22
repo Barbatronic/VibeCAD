@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { appState, openApp } from './helpers';
+import { appState, openApp, showLeftTab } from './helpers';
 
 /** Projet de référence avec une troisième plaque en pivot sur la deuxième (deux pivots à coupler). */
 function twoPivots(): string {
@@ -17,6 +17,7 @@ test('engrenage : deux pivots couplés comme des roues de 10 et 20 dents', async
   const text = twoPivots();
   await page.evaluate((t) => (window as any).vibecad.controller.loadFromText(t, { savedAt: null, dirty: false }), text);
   await page.click('#tab-assembly');
+  await showLeftTab(page, 'joints');
   await page.getByRole('button', { name: 'Coupler deux liaisons' }).click();
   await expect(page.locator('.panel-title', { hasText: 'Engrenage 1' })).toBeVisible();
   await page.locator('#coupling-teeth1').fill('10');
@@ -37,6 +38,7 @@ test('engrenage sélectionné : la touche Suppr supprime l’engrenage, pas une 
   await openApp(page);
   await page.evaluate((t) => (window as any).vibecad.controller.loadFromText(t, { savedAt: null, dirty: false }), twoPivots());
   await page.click('#tab-assembly');
+  await showLeftTab(page, 'joints');
   await page.getByRole('button', { name: 'Coupler deux liaisons' }).click();
   await page.getByRole('list', { name: 'Engrenages et crémaillères' }).getByText('Engrenage 1').click();
   await page.keyboard.press('Delete');

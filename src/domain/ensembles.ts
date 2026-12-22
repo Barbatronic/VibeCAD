@@ -303,3 +303,30 @@ export function renameEnsemble(docIn: CadDocument, subId: Id, name: string): Cad
     subassemblies: doc.subassemblies!.map((s) => ({ ...s, ...(s.id === subId ? { name } : {}), instances: s.instances.map(rename) })),
   };
 }
+
+/** Nombre d'exemplaires de chaque pièce dans le projet assemblé (un ensemble inséré deux fois compte double). */
+export function partCounts(doc: CadDocument): Map<Id, number> {
+  const closed = closedDocument(doc);
+  const counts = new Map<Id, number>();
+  const visit = (container: Id | null, path: readonly Id[]): void => {
+    for (const inst of content(closed, container).instances) {
+      if (inst.subassemblyId) {
+        if (!path.includes(inst.subassemblyId)) visit(inst.subassemblyId, [...path, inst.subassemblyId]);
+      } else counts.set(inst.partId, (counts.get(inst.partId) ?? 0) + 1);
+    }
+  };
+  visit(null, []);
+  return counts;
+}
+
+/** Liaisons des exemplaires d'une pièce, avec le niveau où elles sont et la pièce ou l'ensemble d'en face. */
+export function partJoints(doc: CadDocument, partId: Id): { level: Id | null; id: Id; name: string; kind: string; other: string }[] {
+  const closed = closedDocument(doc);
+  return [null, ...(closed.subassemblies ?? []).map((s) => s.id)].flatMap((level) => {
+    const { instances, joints } = content(closed, level);
+    const mine = new Set(instances.filter((i) => i.partId === partId && !i.subassemblyId).map((i) => i.id));
+    return joints
+      .filter((j) => mine.has(j.moving.instanceId) || mine.has(j.base.instanceId))
+      .map((j) => ({ level, id: j.id, name: j.name, kind: j.kind, other: instances.find((i) => i.id === (mine.has(j.moving.instanceId) ? j.base : j.moving).instanceId)?.name ?? '?' }));
+  });
+}

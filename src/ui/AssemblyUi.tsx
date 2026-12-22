@@ -14,7 +14,7 @@ import { useAppState, useController } from './context';
 import { Button, Callout, IconButton, ToolButton } from './components/controls';
 import { NumberInput } from './components/number-input';
 import { Icon } from './icons';
-import { FastenerList, FastenerMenu, FastenerModePanel, FastenerPanel } from './FastenerUi';
+import { FastenerMenu, FastenerModePanel, FastenerPanel } from './FastenerUi';
 import { CouplingList, CouplingPanel } from './CouplingUi';
 import { ToolGroup, type SectorTool } from './ToolSectors';
 import { MaterialsToggle } from './MaterialsUi';
@@ -387,10 +387,20 @@ function ExplodeSlider() {
   );
 }
 
-let jointsFolded = false;
+/** Vue éclatée et collisions : au pied du volet, quel que soit l'onglet ouvert (absent si rien n'est actif). */
+export function AssemblyChecks() {
+  const active = useAppState((s) => s.explode > 0 || !!s.collisionCheck);
+  if (!active) return null;
+  return (
+    <div class="asm-checks">
+      <ExplodeSlider />
+      <CollisionReport />
+    </div>
+  );
+}
 
-/** Panneau de gauche : pièces insérées (la première est fixe) et liaisons. */
-export function AssemblySection() {
+/** Onglet Liaisons : liaisons du niveau ouvert, puis engrenages et crémaillères qui les couplent. */
+export function JointsSection() {
   const c = useController();
   const data = useAppState(
     (s) => {
@@ -405,7 +415,7 @@ export function AssemblySection() {
           moving: a.instances.find((i) => i.id === j.moving.instanceId)?.name ?? '?',
           base: a.instances.find((i) => i.id === j.base.instanceId)?.name ?? '?',
           ends: [j.moving.instanceId, j.base.instanceId],
-          issue: placement?.issues.get(j.id) ?? null,
+          issue: s.opening ? null : (placement?.issues.get(j.id) ?? null),
         })),
         sel: s.assemblySelection,
         names: Object.fromEntries(a.instances.map((i) => [i.id, i.name])) as Record<string, string>,
@@ -413,8 +423,6 @@ export function AssemblySection() {
     },
     (a, b) => JSON.stringify(a) === JSON.stringify(b),
   );
-  const [, refresh] = useState(0);
-  const issues = data.joints.filter((j) => j.issue).length;
   /**
    * Pièce choisie : la liste se limite à ses liaisons. Elle le reste quand on choisit l'une d'elles
    * (la liste ne saute pas sous le pointeur), jusqu'à une autre sélection.
@@ -434,34 +442,18 @@ export function AssemblySection() {
   const focusName = focus ? data.names[focus] : undefined;
   const filtered = focusName !== undefined && !showAll;
   const joints = filtered ? data.joints.filter((j) => j.ends.includes(focus!)) : data.joints;
-  // Les pièces et ensembles sont dans l'arbre « Pièces » au-dessus : ici, l'outillage du niveau ouvert.
   return (
-    <section class="panel-section grow asm-section" aria-label="Liaisons et visserie">
+    <section class="panel-section is-tab asm-section" aria-labelledby="left-tab-joints">
+      {data.joints.length > 0 ? (
+        <div class="panel-header">
+          <span class="section-sub">{filtered ? `${joints.length} sur ${data.joints.length}` : `${data.joints.length} liaison${data.joints.length > 1 ? 's' : ''}`}</span>
+          <span class="spacer" />
+          <IconButton id="joints-set-zero" icon="target" small label="Prendre la pose actuelle comme zéro (position de référence du mode Modéliser)" onClick={() => c.setAllJointsZero()} />
+          <IconButton id="joints-reset" icon="joints-zero" small label="Remettre toutes les liaisons à zéro" onClick={() => c.resetJoints()} />
+        </div>
+      ) : null}
       <div class="panel-body">
-        {data.count === 0 ? <p class="empty-hint">Assemblage vide. La première pièce insérée est fixe.</p> : null}
-        <ExplodeSlider />
-        <CollisionReport />
-        {data.joints.length > 0 ? (
-          <div class="asm-joints-head">
-            <button
-              type="button"
-              class="list-title asm-joints-toggle"
-              aria-expanded={!jointsFolded}
-              onClick={() => {
-                jointsFolded = !jointsFolded;
-                refresh((n) => n + 1);
-              }}
-            >
-              <Icon name={jointsFolded ? 'chevron-right' : 'chevron-down'} class="asm-chevron" />
-              Liaisons
-              <span class="count">{filtered ? `${joints.length} / ${data.joints.length}` : data.joints.length}</span>
-              {issues > 0 ? <span class="status-badge status-error">{issues} souci{issues > 1 ? 's' : ''}</span> : null}
-            </button>
-            <IconButton id="joints-set-zero" icon="target" small label="Prendre la pose actuelle comme zéro (position de référence du mode Modéliser)" onClick={() => c.setAllJointsZero()} />
-            <IconButton id="joints-reset" icon="joints-zero" small label="Remettre toutes les liaisons à zéro" onClick={() => c.resetJoints()} />
-          </div>
-        ) : null}
-        {data.joints.length > 0 && !jointsFolded && focusName !== undefined ? (
+        {data.joints.length > 0 && focusName !== undefined ? (
           <div class="asm-filter">
             <span class="asm-filter-name" title={focusName}>
               {filtered ? focusName : 'Toutes les liaisons'}
@@ -471,8 +463,8 @@ export function AssemblySection() {
             </button>
           </div>
         ) : null}
-        {filtered && joints.length === 0 && !jointsFolded ? <p class="empty-hint">Aucune liaison.</p> : null}
-        {jointsFolded ? null : (
+        {joints.length === 0 ? <p class="empty-hint">Aucune liaison.</p> : null}
+        {joints.length === 0 ? null : (
           <ul class="feature-list asm-list joint-list" aria-label="Liaisons de l’assemblage">
             {joints.map((j) => (
               <li key={j.id} onMouseEnter={() => c.setHoverJoint(j.id)} onMouseLeave={() => c.setHoverJoint(null)} onFocusIn={() => c.setHoverJoint(j.id)} onFocusOut={() => c.setHoverJoint(null)}>
@@ -509,7 +501,6 @@ export function AssemblySection() {
           </ul>
         )}
         <CouplingList />
-        <FastenerList />
       </div>
     </section>
   );
@@ -613,7 +604,7 @@ function JointName({ joint }: { joint: AssemblyJoint }) {
 
 function JointPanel({ joint }: { joint: AssemblyJoint }) {
   const c = useController();
-  const issue = useAppState(() => c.assemblyPlacement()?.issues.get(joint.id) ?? null);
+  const issue = useAppState((s) => (s.opening ? null : (c.assemblyPlacement()?.issues.get(joint.id) ?? null)));
   const animating = useAppState((s) => s.jointAnimation === joint.id);
   const free = jointFreedoms(joint.kind);
   const kinds: JointKind[] = ['fixed', 'revolute', 'slider', 'cylindrical', 'spherical', 'planar'];
@@ -842,11 +833,11 @@ function InstancePanel({ id }: { id: string }) {
       {!held ? (
         <>
           <div class="field">
-            <span class="field-label">Position (X, Y, Z)</span>
+            <span class="field-label">Position (mm)</span>
             <div class="limits-row three">{(['x', 'y', 'z'] as const).map(axis)}</div>
           </div>
           <div class="field">
-            <span class="field-label">Orientation (autour de X, Y, Z)</span>
+            <span class="field-label">Orientation (°, autour de X, Y, Z)</span>
             <div class="limits-row three">{(['x', 'y', 'z'] as const).map(turn)}</div>
             <span class="field-help">Pas de 1 mm et 15° · Maj : 0,1 mm et 1°</span>
           </div>
@@ -915,6 +906,8 @@ export function AssemblyRightPanel() {
   const jointMode = useAppState((s) => (s.mode.kind === 'joint' ? s.mode : null));
   const fastenerKind = useAppState((s) => (s.mode.kind === 'fastener' ? s.mode.fastenerKind : null));
   const c = useController();
+  // Rien de choisi : pas de panneau, la vue garde la place.
+  if (!fastenerKind && !jointMode && !joint && !coupling && sel?.kind !== 'instance' && sel?.kind !== 'fasteners') return null;
   return (
     <aside class="panel right-panel" aria-label="Réglages de l’assemblage">
       {fastenerKind ? (
@@ -945,25 +938,7 @@ export function AssemblyRightPanel() {
         <CouplingPanel coupling={coupling} />
       ) : sel?.kind === 'instance' ? (
         <InstancePanel id={sel.id} />
-      ) : (
-        <>
-          <div class="panel-title">
-            <Icon name="pivot" />
-            <span>Assembler</span>
-          </div>
-          <div class="panel-content">
-          <ol class="steps">
-            <li>
-              Les pièces sont posées là où elles ont été dessinées ; <strong>Insérer</strong> en ajoute un exemplaire.
-            </li>
-            <li>
-              <strong>Liaison</strong> : un clic sur la pièce qui bouge, un clic sur la pièce de référence.
-            </li>
-            <li>Faites bouger la pièce avec les curseurs, ou attrapez-la à la souris.</li>
-          </ol>
-          </div>
-        </>
-      )}
+      ) : null}
     </aside>
   );
 }

@@ -38,7 +38,7 @@ export function CouplingList() {
   return (
     <>
       <h3 class="list-title">Engrenages et crémaillères</h3>
-      <ul class="feature-list" aria-label="Engrenages et crémaillères">
+      <ul class="feature-list joint-list" aria-label="Engrenages et crémaillères">
         {data.couplings.map((k) => {
           const selected = data.sel?.kind === 'coupling' && data.sel.id === k.id;
           return (

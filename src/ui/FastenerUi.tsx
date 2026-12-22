@@ -76,31 +76,25 @@ export function FastenerMenu() {
   );
 }
 
-/** Groupe replié « Visserie » de la liste de gauche (absent tant qu'il n'y a pas de visserie). */
-export function FastenerList() {
+/** Onglet Visserie : éléments identiques regroupés. */
+export function FastenerSection() {
   const c = useController();
   const data = useAppState(
     (s) => {
       const placement = c.fastenerPlacement();
       return {
-        groups: fastenerGroups(s.doc.assembly).map((g) => ({ name: g.name, kind: g.kind, ids: g.ids, issue: g.ids.some((id) => placement?.issues.has(id)) })),
+        groups: fastenerGroups(s.doc.assembly).map((g) => ({ name: g.name, kind: g.kind, ids: g.ids, issue: !s.opening && g.ids.some((id) => placement?.issues.has(id)) })),
         sel: s.assemblySelection?.kind === 'fasteners' ? s.assemblySelection.ids : null,
       };
     },
     (a, b) => JSON.stringify(a) === JSON.stringify(b),
   );
-  if (data.groups.length === 0) return null;
-  const total = data.groups.reduce((n, g) => n + g.ids.length, 0);
   const selected = (ids: string[]) => !!data.sel && data.sel.length === ids.length && ids.every((id) => data.sel!.includes(id));
   return (
-    <details class="fastener-list" open={!!data.sel}>
-      <summary>
-        <Icon name="screw" />
-        <span>Visserie</span>
-        <span class="count">{total}</span>
-        {data.groups.some((g) => g.issue) ? <span class="status-badge status-error">Souci</span> : null}
-      </summary>
-      <ul class="feature-list" aria-label="Visserie de l’assemblage">
+    <section class="panel-section is-tab asm-section" aria-labelledby="left-tab-fasteners">
+      <div class="panel-body">
+      {data.groups.length === 0 ? <p class="empty-hint">Aucune visserie.</p> : null}
+      <ul class="feature-list joint-list" aria-label="Visserie de l’assemblage">
         {data.groups.map((g) => (
           <li key={g.name}>
             <div class={`feature-row${selected(g.ids) ? ' is-selected' : ''}`}>
@@ -108,7 +102,7 @@ export function FastenerList() {
                 <Icon name={`fastener-${g.kind}`} class="feature-icon" />
                 <span class="feature-texts">
                   <span class="name">{g.name}</span>
-                  <span class="status-line">
+                  <span class="status-line is-count">
                     {g.issue ? <span class="status-badge status-error">Souci</span> : null}
                     <span class="summary">× {g.ids.length}</span>
                   </span>
@@ -121,7 +115,8 @@ export function FastenerList() {
           </li>
         ))}
       </ul>
-    </details>
+      </div>
+    </section>
   );
 }
 

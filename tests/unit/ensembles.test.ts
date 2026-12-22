@@ -11,11 +11,13 @@ import {
   ensemblePath,
   moveEnsembleTo,
   movePartToEnsemble,
+  partCounts,
   partIsJointed,
+  partJoints,
   renameEnsemble,
   wrapEnsemble,
 } from '../../src/domain/ensembles';
-import type { CadDocument } from '../../src/domain/model';
+import type { CadDocument, AssemblyJoint } from '../../src/domain/model';
 import { assemblyContents } from '../../src/domain/subassemblies';
 import { parseNativeFile, serializeDocument } from '../../src/io/native-format';
 
@@ -29,6 +31,25 @@ function sample() {
 }
 
 describe('ensembles de la liste des pièces', () => {
+  it('compte les exemplaires d’une pièce, ensembles répétés compris', () => {
+    const { doc, a, b } = sample();
+    const made = createEnsemble(doc, a);
+    const block = made.doc.assembly!.instances.find((i) => i.subassemblyId)!;
+    const twice = { ...made.doc, assembly: { ...made.doc.assembly!, instances: [...made.doc.assembly!.instances, { ...block, id: 'bloc-2' }] } };
+    expect([partCounts(doc).get(a), partCounts(doc).get(b)]).toEqual([1, 1]);
+    expect([partCounts(twice).get(a), partCounts(twice).get(b)]).toEqual([2, 1]);
+  });
+
+  it('liste les liaisons d’une pièce avec la pièce d’en face', () => {
+    const { doc, a, b } = sample();
+    const [ia, ib] = doc.assembly!.instances;
+    const joint = { id: 'j1', name: 'Liaison 1', kind: 'revolute', moving: { instanceId: ib!.id }, base: { instanceId: ia!.id } } as unknown as AssemblyJoint;
+    const jointed: CadDocument = { ...doc, assembly: { ...doc.assembly!, joints: [joint] } };
+    expect(partJoints(doc, a)).toEqual([]);
+    expect(partJoints(jointed, a)).toEqual([{ level: null, id: 'j1', name: 'Liaison 1', kind: 'revolute', other: ib!.name }]);
+    expect(partJoints(jointed, b)[0]!.other).toBe(ia!.name);
+  });
+
   it('range des pièces dans un bloc sans les déplacer', () => {
     const { doc, a, b } = sample();
     const made = createEnsemble(doc, a);

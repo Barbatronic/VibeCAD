@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { addFeature, addInstance, addPart, findPart, makePrimitiveFeature } from '../../src/domain/document';
 import { parseNativeFile } from '../../src/io/native-format';
 import { buildPlateDocument } from '../helpers/plate';
-import { appState, clickTool, openApp } from './helpers';
+import { appState, clickTool, openApp, showLeftTab } from './helpers';
 
 /** Glisse une poignée du manipulateur de `dx`, `dy` pixels. */
 async function dragHandle(page: Page, handle: { kind: 'move' | 'rotate'; axis: 'x' | 'y' | 'z' }, dx: number, dy: number) {
@@ -80,5 +80,6 @@ test('liaisons renommées depuis leur panneau', async ({ page }) => {
   await name.fill('Épaule');
   await name.press('Enter');
   await expect.poll(() => appState(page, (s) => s.doc.assembly.joints[0].name)).toBe('Épaule');
+  await showLeftTab(page, 'joints');
   await expect(page.getByRole('list', { name: 'Liaisons de l’assemblage' })).toContainText('Épaule');
 });

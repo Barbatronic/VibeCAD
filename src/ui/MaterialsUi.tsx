@@ -91,11 +91,44 @@ export function MaterialsSection() {
   );
 }
 
+/** Liste des matières pour une pièce : celles du projet, puis les catalogues. */
+function MaterialSelect(props: { partId: string; name: string; make: string; choices: ReturnType<typeof useSheetChoices>; canCreate?: boolean }) {
+  const c = useController();
+  const { project, starters, mine, libs, find } = props.choices;
+  return (
+    <select
+      class="select"
+      aria-label={`Matière de « ${props.name} »`}
+      value={props.make}
+      onChange={(e) => {
+        const value = (e.target as HTMLSelectElement).value;
+        if (value === NEW_SHEET) c.createSheetFor(props.partId);
+        else c.setPartSheet(props.partId, find(value));
+      }}
+    >
+      <option value="">— à choisir —</option>
+      {props.canCreate ? <option value={NEW_SHEET}>+ Nouvelle matière…</option> : null}
+      {project.length ? <optgroup label="Dans ce projet">{project.map(sheetOption)}</optgroup> : null}
+      {mine.length ? <optgroup label="Mon catalogue">{mine.map(sheetOption)}</optgroup> : null}
+      {libs.map((l) => (
+        <optgroup key={l.library} label={`Bibliothèque ${l.library}`}>
+          {l.sheets.map(sheetOption)}
+        </optgroup>
+      ))}
+      <optgroup label="Catalogue VibeCAD">{starters.map(sheetOption)}</optgroup>
+    </select>
+  );
+}
+
+/** Matière d'une pièce, choisie depuis ses propriétés (une nouvelle fiche se crée dans Fabrication). */
+export function PartMaterialSelect(props: { partId: string; name: string; make: string }) {
+  return <MaterialSelect {...props} choices={useSheetChoices()} />;
+}
+
 /** Détail de la pièce choisie : sa matière et, imprimée, le pinceau. */
 function PartMaterial({ partId }: { partId: string }) {
-  const c = useController();
   const choices = useSheetChoices();
-  const { project, starters, mine, libs, find } = choices;
+  const { project } = choices;
   const p = useAppState(
     (s) => {
       const part = s.doc.parts.find((x) => x.id === partId);
@@ -111,27 +144,7 @@ function PartMaterial({ partId }: { partId: string }) {
     <div class="mat-detail" role="group" aria-label={`Fabrication de « ${p.name} »`}>
       <label class="field">
         <span class="field-label">Matière</span>
-        <select
-          class="select"
-          aria-label={`Matière de « ${p.name} »`}
-          value={p.make}
-          onChange={(e) => {
-            const value = (e.target as HTMLSelectElement).value;
-            if (value === NEW_SHEET) c.createSheetFor(p.id);
-            else c.setPartSheet(p.id, find(value));
-          }}
-        >
-          <option value="">— à choisir —</option>
-          <option value={NEW_SHEET}>+ Nouvelle matière…</option>
-          {project.length ? <optgroup label="Dans ce projet">{project.map(sheetOption)}</optgroup> : null}
-          {mine.length ? <optgroup label="Mon catalogue">{mine.map(sheetOption)}</optgroup> : null}
-          {libs.map((l) => (
-            <optgroup key={l.library} label={`Bibliothèque ${l.library}`}>
-              {l.sheets.map(sheetOption)}
-            </optgroup>
-          ))}
-          <optgroup label="Catalogue VibeCAD">{starters.map(sheetOption)}</optgroup>
-        </select>
+        <MaterialSelect partId={p.id} name={p.name} make={p.make} choices={choices} canCreate />
         <span class="field-help">
           {sheet ? sheetSummary(sheet) : 'Non choisie (masse comptée en PLA)'}
           {p.grams !== null ? ` · ≈ ${formatNumber(p.grams, 1)} g` : ''}

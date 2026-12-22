@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { addFeature, addInstance, addJoint, addPart, createDocument, findPart, makePrimitiveFeature } from '../../src/domain/document';
 import type { CadDocument, EdgeRef, Id, LcsRef } from '../../src/domain/model';
 import { serializeDocument } from '../../src/io/native-format';
-import { appState, openApp } from './helpers';
+import { appState, openApp, showLeftTab } from './helpers';
 
 /** Barre percée de deux trous Ø 6 à `entraxe` ; renvoie aussi les repères de ses trous. */
 function bar(doc: CadDocument, name: string, entraxe: number, first: boolean) {
@@ -82,6 +82,7 @@ test('quadrilatère articulé : la boucle se referme et suit la manivelle', asyn
   // Manivelle tournée au curseur : le balancier suit, la boucle reste fermée.
   const rocker = () => appState(page, (s) => s.doc.assembly.joints[2].angle);
   const before = await rocker();
+  await showLeftTab(page, 'joints');
   await page.getByRole('list', { name: 'Liaisons de l’assemblage' }).locator('.feature-main', { hasText: 'Liaison 1 ' }).click();
   await page.locator('#joint-angle').evaluate((el: HTMLInputElement) => {
     for (const v of ['80', '100', '120']) {
@@ -106,6 +107,7 @@ test('quadrilatère articulé : animer le mécanisme, puis revenir à la positio
   const angles = () => appState(page, (s) => s.doc.assembly.joints.map((j: any) => j.angle));
   const start = await angles();
   const undo = await appState(page, (s) => s.history.past.length);
+  await showLeftTab(page, 'joints');
   await page.getByRole('list', { name: 'Liaisons de l’assemblage' }).locator('.feature-main', { hasText: 'Liaison 1 ' }).click();
   await page.getByRole('button', { name: 'Animer le mécanisme' }).click();
   // La manivelle tourne toute seule ; le balancier suit et la boucle reste fermée.

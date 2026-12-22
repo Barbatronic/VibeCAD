@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { appState, buildPlateViaUi, openApp } from './helpers';
+import { appState, buildPlateViaUi, openApp, showLeftTab } from './helpers';
 
 /** Point écran le plus haut d'une arête circulaire (centre à la hauteur z) d'une pièce insérée. */
 async function circleEdgeOnScreen(page: Page, instanceIndex: number, z: number): Promise<{ x: number; y: number }> {
@@ -67,12 +67,10 @@ test('visserie : vis et rondelle normalisées dans le trou, taille imposée par 
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
-  // Liste de gauche : un groupe « Visserie » replié, éléments identiques regroupés.
-  const group = page.locator('details.fastener-list');
-  await expect(group.locator('summary')).toContainText('Visserie');
-  await expect(group).not.toHaveAttribute('open', '');
-  await expect(group.locator('summary .count')).toHaveText('2');
-  await group.locator('summary').click();
+  // Onglet Visserie : nombre d'éléments, éléments identiques regroupés.
+  await expect(page.locator('#left-tab-fasteners')).toContainText('2');
+  await showLeftTab(page, 'fasteners');
+  const group = page.getByRole('list', { name: 'Visserie de l’assemblage' });
   await group.getByRole('button', { name: /^Vis CHC ISO 4762 M6 × 12/ }).click();
   // Toutes les tailles au choix, sans mention ; longueurs de la norme.
   await expect(page.locator('#fastener-size option', { hasText: 'M4' })).toHaveText(['M4']);

@@ -33,7 +33,7 @@ function split(el: HTMLElement, title: string): { title: string; text: string } 
   const name = nameOf(el);
   const m = /^([^:—\n]{2,40}) : (.+)$/s.exec(title);
   if (m) return { title: m[1]!.trim(), text: m[2]!.trim() };
-  if (name && title.toLowerCase().startsWith(name.toLowerCase())) return { title: name, text: title.slice(name.length).replace(/^[\s:—-]+/, '') || title };
+  if (name && title.toLowerCase().startsWith(name.toLowerCase())) return { title: name, text: title.slice(name.length).replace(/^[\s:—-]+/, '') };
   return { title: name, text: title };
 }
 
@@ -104,7 +104,7 @@ export function TipLayer() {
       {showCat ? <CatFigure mood="tip" size={40} decorative class="tip-cat" /> : null}
       <div>
         {tip.title ? <strong class="tip-title">{tip.title}</strong> : null}
-        <p>{tip.text}</p>
+        {tip.text ? <p>{tip.text}</p> : null}
         {tip.reason ? <p class="tip-reason">{tip.reason}</p> : null}
       </div>
     </div>

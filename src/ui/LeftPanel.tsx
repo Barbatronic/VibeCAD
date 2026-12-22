@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { AssemblyInstance, Feature, Id, Part, PartFolder, SubAssembly } from '../domain/model';
 import type { FeatureStatus } from '../domain/status';
 import { definitionOf, featureDependencies, featureSummary } from '../features/registry';
+import { couplingProblem } from '../app/assembly';
 import { activeCount } from '../app/rollback';
 import { partLocked } from '../app/availability';
 import { closedDocument, subassemblyContains, subassemblyList } from '../domain/subassemblies';
@@ -12,11 +13,15 @@ import { fixedInstanceId } from '../domain/document';
 import { ensembleParent, ensembleParts, ensemblePath } from '../domain/ensembles';
 import { useAppState, useController } from './context';
 import { APP_NAME } from '../meta';
-import { AssemblySection } from './AssemblyUi';
+import { AssemblyChecks, JointsSection } from './AssemblyUi';
+import { FastenerSection } from './FastenerUi';
 import { FabricationSection, RenderSection, SimulationSection, VersionsSection } from './lazy';
 import { ParametersSection } from './ParametersUi';
 import { Button, IconButton } from './components/controls';
 import { Icon } from './icons';
+
+/** Texte comparé dans les filtres : sans casse ni accents. */
+const foldText = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 function InlineRename(props: { value: string; label: string; onDone: (value: string | null) => void }) {
   const [text, setText] = useState(props.value);
@@ -222,6 +227,20 @@ function PartsSection(props: { tabbed?: boolean }) {
   /** Insertions d'un ensemble (ses blocs), dans l'assemblage principal ou dans un autre ensemble. */
   const insertionsOf = (subId: Id): Copy[] =>
     [null, ...ensembles.map((e) => e.id)].flatMap((level) => levelContent(level).instances.filter((i) => i.subassemblyId === subId).map((inst) => ({ inst, level })));
+  /** Étapes en défaut de chaque pièce : signalées sur sa ligne. */
+  const issues = useAppState(
+    (s) =>
+      Object.fromEntries(
+        s.doc.parts.flatMap((p) => {
+          const bad = (s.display[p.id]?.result.statuses ?? []).filter((x) => x.state !== 'ok');
+          if (!bad.length) return [];
+          const first = bad.find((x) => x.state === 'error') ?? bad[0]!;
+          const name = p.features.find((f) => f.id === first.featureId)?.name ?? '';
+          return [[p.id, { error: first.state === 'error', text: `${name} : ${first.message ?? 'défaut'}${bad.length > 1 ? ` (+ ${bad.length - 1})` : ''}` }]];
+        }),
+      ) as Record<Id, { error: boolean; text: string }>,
+    (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  );
   /** Repère d'un exemplaire dans l'onglet Assemblage : fixe, nombre de liaisons, ou libre. */
   type Tag = { text: string; where: string; fixed: boolean; joints: number; free: boolean };
   const tagOf = ({ inst, level }: Copy, showLevel = false): Tag => {
@@ -241,9 +260,8 @@ function PartsSection(props: { tabbed?: boolean }) {
   );
   /** Filtre de la liste (nom de pièce, de dossier ou d'ensemble), sans casse ni accents. */
   const [query, setQuery] = useState('');
-  const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const q = fold ? '' : norm(query.trim());
-  const matches = (name: string) => !q || norm(name).includes(q);
+  const q = fold ? '' : foldText(query.trim());
+  const matches = (name: string) => !q || foldText(name).includes(q);
   const ensembleOfPart = (p: Part): Id | null => ensembles.find((e) => e.instances.some((i) => i.partId === p.id && !i.subassemblyId))?.id ?? null;
   /** Retrait d'une pièce : 0 hors groupe, 1 dans un dossier, profondeur de son ensemble + 1. */
   const partDepth = (p: Part): number => {
@@ -427,6 +445,11 @@ function PartsSection(props: { tabbed?: boolean }) {
                     {many ? (
                       <span class="copies" title={`${copies.length} exemplaires`}>
                         ×{copies.length}
+                      </span>
+                    ) : null}
+                    {issues[p.id] ? (
+                      <span class={`part-issue${issues[p.id]!.error ? ' is-error' : ''}`} title={issues[p.id]!.text}>
+                        <span class="visually-hidden"> {issues[p.id]!.text}</span>
                       </span>
                     ) : null}
                     {tag ? tagView(tag) : null}
@@ -997,6 +1020,9 @@ function HistorySection(props: { tabbed?: boolean }) {
   const selection = useAppState((s) => s.selection);
   const draft = useAppState((s) => (s.mode.kind === 'feature' && s.mode.draft.isNew ? s.mode.draft.feature : null));
   const editingSketch = useAppState((s) => (s.mode.kind === 'sketch' ? s.mode.session.featureId : null));
+  /** Étape existante en cours de modification (hors esquisse). */
+  const editingStep = useAppState((s) => (s.mode.kind === 'feature' && !s.mode.draft.isNew ? s.mode.draft.feature.id : null));
+  const pickedStep = selection?.kind === 'feature' ? selection.featureId : null;
   const rollback = useAppState((s) => s.rollback);
   const clipboard = useAppState((s) => s.sketchClipboard?.name ?? null);
   const libraryName = useAppState((s) => {
@@ -1009,6 +1035,14 @@ function HistorySection(props: { tabbed?: boolean }) {
   const foldHistory = !props.tabbed && foldedHistory;
   const [, refresh] = useState(0);
   const list = useRef<HTMLOListElement>(null);
+  /** Filtre des étapes (nom, réglages ou esquisses rangées dessous), sans casse ni accents. */
+  const [query, setQuery] = useState('');
+  const q = props.tabbed ? foldText(query.trim()) : '';
+  useEffect(() => setQuery(''), [part?.id]);
+  // Étape modifiée ou choisie (dans la vue, dans une liste) : toujours en vue.
+  useEffect(() => {
+    if (editingStep || editingSketch || pickedStep) list.current?.querySelector('.feature-row.is-selected')?.scrollIntoView({ block: 'nearest' });
+  }, [editingStep, editingSketch, pickedStep, part?.id]);
   if (!part) return null;
   const statusOf = (id: Id) => statuses?.find((st) => st.featureId === id);
   const menuFeature = featureMenu ? part.features.find((f) => f.id === featureMenu.id) : undefined;
@@ -1137,7 +1171,7 @@ function HistorySection(props: { tabbed?: boolean }) {
             return (
               <li key={f.id} data-step={nested ? undefined : index + 1}>
                 <div
-                  class={`feature-row${selected || editingSketch === f.id ? ' is-selected' : ''}${status?.state === 'blocked' ? ' is-blocked' : ''}${after ? ' is-rolled-back' : ''}${(f.type === 'sketch' || f.type === 'image' || f.type === 'plane' || f.type === 'axis') && f.visible === false ? ' is-hidden' : ''}`}
+                  class={`feature-row${selected || editingSketch === f.id || editingStep === f.id ? ' is-selected' : ''}${status?.state === 'blocked' ? ' is-blocked' : ''}${after ? ' is-rolled-back' : ''}${(f.type === 'sketch' || f.type === 'image' || f.type === 'plane' || f.type === 'axis') && f.visible === false ? ' is-hidden' : ''}`}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setFeatureMenu({ id: f.id, x: e.clientX, y: e.clientY });
@@ -1198,7 +1232,7 @@ function HistorySection(props: { tabbed?: boolean }) {
                           {f.name}
                         </span>
                         <span class="status-line">
-                          {after ? <span class="status-badge status-rolled-back">{editingIndex >= 0 ? 'Après l’esquisse' : 'Non calculée'}</span> : <StatusBadge status={status} />}
+                          {after ? <span class="visually-hidden">{editingIndex >= 0 ? 'Après l’esquisse' : 'Non calculée'}</span> : <StatusBadge status={status} />}
                           <span class="summary">{featureSummary(f)}</span>
                           {!after && (stepMs?.[f.id] ?? 0) >= SLOW_STEP_MS ? (
                             <span class={`step-time${stepMs![f.id]! >= 1000 ? ' is-slow' : ''}`} title="Durée de calcul de cette étape (dernière mesure)">
@@ -1292,12 +1326,29 @@ function HistorySection(props: { tabbed?: boolean }) {
             Pièce vide.
           </p>
         ) : null}
+        {props.tabbed && (part.features.length > 12 || query) ? (
+          <label class="part-filter">
+            <Icon name="search" />
+            <input
+              type="search"
+              placeholder="Filtrer les étapes"
+              aria-label="Filtrer les étapes"
+              value={query}
+              onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Escape') setQuery('');
+              }}
+            />
+          </label>
+        ) : null}
         <ol class={`feature-list history-list${kidsOf.size ? ' has-steps' : ''}`} ref={list} aria-label={`Étapes de construction de ${part.name}`}>
           {active === 0 && part.features.length > 0 && !foldHistory ? [draftRow, rollbackMarker] : null}
           {part.features.flatMap((f, index) => {
             if (foldHistory && f.id !== shownId) return [];
             if (nestedIn.has(f.id)) return [];
             const kids = kidsOf.get(f.id) ?? [];
+            if (q && ![f, ...kids.map((k) => k.feature)].some((x) => foldText(`${x.name} ${featureSummary(x)}`).includes(q))) return [];
             const open = kids.length > 0 && (openSteps.has(f.id) || kids.some((k) => mustShow(k.feature, k.index)));
             const row = stepRow(f, index, kids.length ? { open, kids } : null);
             if (foldHistory) return [row];
@@ -1406,58 +1457,131 @@ function WidthHandle() {
   );
 }
 
+interface PanelTab<T extends string> {
+  id: T;
+  label: string;
+  count: number;
+  /** Un élément de l'onglet a un défaut : pastille rouge et son explication. */
+  issue?: string;
+}
+
+/** Rangée d'onglets du volet : un seul à la fois, sur toute la hauteur. */
+function PanelTabs<T extends string>(props: { tabs: PanelTab<T>[]; current: T; onChoose: (id: T) => void }) {
+  const { tabs, current } = props;
+  return (
+    <div
+      class="left-tabs"
+      role="tablist"
+      aria-label="Volet"
+      onKeyDown={(e) => {
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const i = tabs.findIndex((t) => t.id === current);
+        const next = tabs[(i + step + tabs.length) % tabs.length]!;
+        props.onChoose(next.id);
+        (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`#left-tab-${next.id}`)?.focus();
+      }}
+    >
+      {tabs.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          id={`left-tab-${t.id}`}
+          class="left-tab"
+          aria-selected={current === t.id}
+          tabIndex={current === t.id ? 0 : -1}
+          title={t.issue}
+          onClick={() => props.onChoose(t.id)}
+        >
+          {t.label}
+          {t.count ? <span class="count">{t.count}</span> : null}
+          {t.issue ? (
+            <span class="part-issue is-error">
+              <span class="visually-hidden">{t.issue}</span>
+            </span>
+          ) : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 type LeftTab = 'parts' | 'history' | 'parameters';
 /** Onglet du volet (gardé d'un atelier à l'autre, le volet étant recréé). */
 let leftTab: LeftTab = 'parts';
 
-/** Volet de l'atelier Pièces : Pièces, Historique, Paramètres, un onglet à la fois sur toute la hauteur. */
+/** Volet de l'atelier Pièces : Pièces, Historique, Paramètres. */
 function ModelTabs(props: { canParameters: boolean }) {
   const [tab, setTab] = useState<LeftTab>(leftTab);
   const partCount = useAppState((s) => s.doc.parts.length);
   const paramCount = useAppState((s) => s.doc.parameters?.length ?? 0);
-  const tabs: { id: LeftTab; label: string; count: number }[] = [
+  const tabs: PanelTab<LeftTab>[] = [
     { id: 'parts', label: 'Pièces', count: partCount > 1 ? partCount : 0 },
     { id: 'history', label: 'Historique', count: 0 },
     ...(props.canParameters ? [{ id: 'parameters' as const, label: 'Paramètres', count: paramCount }] : []),
   ];
   const current = tabs.some((t) => t.id === tab) ? tab : 'parts';
-  const choose = (id: LeftTab) => {
-    leftTab = id;
-    setTab(id);
-  };
   return (
     <>
-      <div
-        class="left-tabs"
-        role="tablist"
-        aria-label="Volet"
-        onKeyDown={(e) => {
-          const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-          if (!step) return;
-          e.preventDefault();
-          const i = tabs.findIndex((t) => t.id === current);
-          const next = tabs[(i + step + tabs.length) % tabs.length]!;
-          choose(next.id);
-          (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`#left-tab-${next.id}`)?.focus();
+      <PanelTabs
+        tabs={tabs}
+        current={current}
+        onChoose={(id) => {
+          leftTab = id;
+          setTab(id);
         }}
-      >
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`left-tab-${t.id}`}
-            class="left-tab"
-            aria-selected={current === t.id}
-            tabIndex={current === t.id ? 0 : -1}
-            onClick={() => choose(t.id)}
-          >
-            {t.label}
-            {t.count ? <span class="count">{t.count}</span> : null}
-          </button>
-        ))}
-      </div>
+      />
       {current === 'parts' ? <PartsSection tabbed /> : current === 'history' ? <HistorySection tabbed /> : <ParametersSection tabbed />}
+    </>
+  );
+}
+
+type AssemblyTab = 'parts' | 'joints' | 'fasteners';
+let assemblyTab: AssemblyTab = 'parts';
+/** Onglet qui liste un élément choisi ; null : l'onglet ouvert reste (une pièce filtre les liaisons). */
+const tabOfSelection = (kind: string | undefined): AssemblyTab | null => (kind === 'joint' || kind === 'coupling' ? 'joints' : kind === 'fasteners' ? 'fasteners' : null);
+
+/** Volet de l'atelier Assembler : Pièces, Liaisons (et couplages), Visserie. */
+function AssemblyTabs() {
+  const c = useController();
+  const data = useAppState(
+    (s) => {
+      const a = s.doc.assembly;
+      return {
+        parts: s.doc.parts.length,
+        joints: (a?.joints.length ?? 0) + (a?.couplings?.length ?? 0),
+        fasteners: a?.fasteners?.length ?? 0,
+        // À l’ouverture d’un projet, les pièces ne sont pas encore calculées : pas de fausse alerte.
+        jointIssues: (s.opening ? 0 : (c.assemblyPlacement()?.issues.size ?? 0)) + (a?.couplings ?? []).filter((k) => couplingProblem(a!, k)).length,
+        fastenerIssues: s.opening ? 0 : (c.fastenerPlacement()?.issues.size ?? 0),
+      };
+    },
+    (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  );
+  const sel = useAppState((s) => s.assemblySelection);
+  const [tab, setTab] = useState<AssemblyTab>(assemblyTab);
+  const choose = (id: AssemblyTab) => {
+    assemblyTab = id;
+    setTab(id);
+  };
+  // Liaison ou vis choisie dans la vue, ou tout juste créée : son onglet s'ouvre.
+  useEffect(() => {
+    const wanted = tabOfSelection(sel?.kind);
+    if (wanted && wanted !== assemblyTab) choose(wanted);
+  }, [sel]);
+  const plural = (n: number, what: string) => (n ? `${n} ${what}${n > 1 ? 's' : ''} en défaut` : undefined);
+  const tabs: PanelTab<AssemblyTab>[] = [
+    { id: 'parts', label: 'Pièces', count: data.parts > 1 ? data.parts : 0 },
+    { id: 'joints', label: 'Liaisons', count: data.joints, issue: plural(data.jointIssues, 'liaison') },
+    { id: 'fasteners', label: 'Visserie', count: data.fasteners, issue: plural(data.fastenerIssues, 'élément') },
+  ];
+  return (
+    <>
+      <PanelTabs tabs={tabs} current={tab} onChoose={choose} />
+      {tab === 'parts' ? <PartsSection tabbed /> : tab === 'joints' ? <JointsSection /> : <FastenerSection />}
+      <AssemblyChecks />
     </>
   );
 }
@@ -1503,10 +1627,7 @@ export function LeftPanel() {
       <WidthHandle />
       {workspace === 'assembly' || workspace === 'parts' ? <EnsembleTabs /> : null}
       {workspace === 'assembly' ? (
-        <>
-          <PartsSection />
-          <AssemblySection />
-        </>
+        <AssemblyTabs />
       ) : workspace === 'fabrication' ? (
         <FabricationSection />
       ) : workspace === 'simulation' ? (

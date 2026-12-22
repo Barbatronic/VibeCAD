@@ -4898,51 +4898,11 @@ option.is-unfit {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------------------------------------------------------------------------
-   Visserie (assemblage) : groupe replié dans la liste de gauche */
-
-.fastener-list {
-  margin-top: 12px;
-  border-top: 1px solid var(--border);
-  padding-top: 6px;
-}
-
-.fastener-list > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  font-weight: 600;
-  cursor: pointer;
-}
 
 .menu-item .fastener-icon {
   flex: none;
   width: 22px;
   height: 22px;
-}
-
-.fastener-list > summary svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-}
-
-.fastener-list > summary:hover {
-  background: var(--surface-2);
-}
-
-.fastener-list > summary .count {
-  min-width: 22px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  font-size: 0.85em;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Animation d'un mécanisme (panneau de la liaison) */
@@ -5630,13 +5590,6 @@ option.is-unfit {
   font-variant-numeric: tabular-nums;
 }
 
-.asm-chevron {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
-}
-
 .asm-group .feature-main {
   font-weight: 500;
 }
@@ -5647,7 +5600,7 @@ option.is-unfit {
 }
 
 .panel-header .count,
-.asm-joints-toggle .count {
+.props-toggle .count {
   min-width: 20px;
   padding: 0 6px;
   border-radius: 999px;
@@ -5656,29 +5609,6 @@ option.is-unfit {
   font-size: 0.85em;
   text-align: center;
   font-variant-numeric: tabular-nums;
-}
-
-.asm-joints-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.asm-joints-head .asm-joints-toggle {
-  flex: 1;
-  min-width: 0;
-}
-
-.asm-joints-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-weight: 700;
-  cursor: pointer;
 }
 
 /* ------------------------------------------------------------------ Volet gauche : lisibilité */
@@ -6077,12 +6007,6 @@ button.ensemble-tab {
 /* Onglet Assembler : pas de titre vide, « Liaisons » est l'en-tête de la section. */
 .asm-section .panel-body {
   padding-top: 8px;
-}
-
-.asm-section .asm-joints-toggle {
-  margin: 2px 0 6px;
-  font-size: 12.5px;
-  letter-spacing: 0.06em;
 }
 
 .asm-filter {
@@ -7364,6 +7288,100 @@ button.versions-conflict-name:hover {
   }
 }
 
+/* ------------------------------------------------------------------ Défauts signalés dans les listes */
+
+/* Point à côté d'un nom de pièce ou d'onglet : une étape, une liaison ou une vis est en défaut. */
+.part-issue {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.part-issue.is-error {
+  background: var(--danger);
+}
+
+/* Vue éclatée et collisions : au pied du volet de l'assemblage. */
+.asm-checks {
+  flex: none;
+  max-height: 40%;
+  padding: 6px 12px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+
+/* ------------------------------------------------------------------ Propriétés de la pièce */
+
+.panel-title-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.props-section {
+  margin: 0 -16px;
+  padding: 0 16px;
+  border-top: 1px solid var(--border);
+}
+
+.props-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: var(--target);
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.props-toggle svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
+
+.props-toggle .count {
+  margin-left: auto;
+  font-weight: 500;
+}
+
+.props-body {
+  padding-bottom: 10px;
+}
+
+.props-section .props-list {
+  margin: 0;
+}
+
+.props-section .props-list dd {
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.props-material {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.props-material .select {
+  flex: 1;
+  min-width: 0;
+}
+
 /* ------------------------------------------------------------------ Choix d'une arête dans la vue */
 
 /* Étiquette près du pointeur : ce que fera le clic. */
@@ -7392,4 +7410,327 @@ button.versions-conflict-name:hover {
 
 .vp-pick-tip[data-action='invalid'] {
   color: #c3ccd8;
+}
+
+/* ------------------------------------------------------------------ Volets compacts (souris)
+ *
+ * À la souris, sur grand écran, les deux volets sont plus denses : lignes de 22 px, champs de 26 px,
+ * libellé et valeur sur la même ligne. Au doigt, les cibles gardent leur taille.
+ */
+@media (min-width: 981px) and (pointer: fine) {
+  .main {
+    --right-width: 304px;
+  }
+
+  .left-panel,
+  .right-panel {
+    --target: 26px;
+    font-size: 13px;
+  }
+
+  /* --- Volet gauche */
+  .left-tabs {
+    padding-top: 4px;
+  }
+  .left-tab {
+    padding: 5px 4px 6px;
+    font-size: 12.5px;
+  }
+  .left-panel .panel-header {
+    padding: 5px 10px 2px;
+  }
+  .left-panel .panel-header .icon-btn.small {
+    width: 26px;
+    height: 26px;
+    min-height: 0;
+  }
+  .left-panel .panel-header .icon-btn.small svg {
+    width: 16px;
+    height: 16px;
+  }
+  .left-panel .panel-body {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+  /* Filtre et actions de la liste des pièces sur une seule ligne. */
+  .left-panel .parts-section.is-tab {
+    position: relative;
+  }
+  .left-panel .parts-section.is-tab > .panel-body {
+    padding-top: 6px;
+  }
+  .left-panel .parts-section.is-tab:has(.part-filter) > .panel-header {
+    position: absolute;
+    z-index: 1;
+    top: 6px;
+    right: 8px;
+    gap: 2px;
+    padding: 0;
+  }
+  .left-panel .parts-section.is-tab:has(.part-filter) > .panel-header .spacer {
+    display: none;
+  }
+  .left-panel .parts-section.is-tab .part-filter {
+    margin-right: 88px;
+  }
+  .left-panel .parts-section.is-tab.in-assembly .part-filter {
+    margin-right: 116px;
+  }
+  .left-panel .parts-section.is-tab:has(.level-bar) > .panel-header {
+    position: static;
+    padding: 5px 10px 2px;
+  }
+  .left-panel .parts-section.is-tab:has(.level-bar) > .panel-header .spacer {
+    display: block;
+  }
+  .left-panel .parts-section.is-tab:has(.level-bar) .part-filter {
+    margin-right: 0;
+  }
+  .part-filter {
+    height: 26px;
+    margin-bottom: 4px;
+  }
+  .part-row,
+  .folder-row {
+    --row: 22px;
+    --row-btn: 20px;
+    gap: 4px;
+  }
+  .part-select,
+  .folder-toggle {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .part-row .icon-btn.small,
+  .folder-row .icon-btn.small {
+    min-height: 0;
+    padding: 0;
+  }
+  .part-row .icon-btn.small svg,
+  .folder-row .icon-btn.small svg {
+    width: 14px;
+    height: 14px;
+  }
+  .part-row .color-swatch {
+    width: 13px;
+    height: 13px;
+  }
+  .left-panel .feature-main,
+  .history-list .feature-main,
+  .joint-list .feature-main {
+    min-height: 22px;
+    padding: 0 4px;
+    gap: 7px;
+  }
+  .feature-main svg.feature-icon,
+  .asm-list .feature-row .feature-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .feature-texts .summary {
+    font-size: 12px;
+  }
+  .history-list .row-actions .icon-btn.small,
+  .joint-list .row-actions .icon-btn.small {
+    width: 22px;
+    height: 20px;
+    min-height: 0;
+    padding: 0;
+  }
+  .history-list .row-actions .icon-btn.small svg,
+  .joint-list .row-actions .icon-btn.small svg {
+    width: 14px;
+    height: 14px;
+  }
+  .left-panel .empty-hint {
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .list-title {
+    margin-top: 10px;
+  }
+  .left-panel .mat-part {
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+
+  /* --- Volet droit */
+  .right-panel .panel-title {
+    gap: 8px;
+    padding: 9px 12px 6px;
+    font-size: 14px;
+  }
+  .right-panel .panel-title > svg {
+    width: 18px;
+    height: 18px;
+  }
+  .right-panel .panel-intro {
+    margin: 0 12px 6px;
+    font-size: 12.5px;
+  }
+  .right-panel .panel-content {
+    padding: 0 12px 10px;
+  }
+  .right-panel .props-section {
+    margin: 0 -12px;
+    padding: 0 12px;
+  }
+  .right-panel .field {
+    gap: 3px;
+    margin: 7px 0;
+  }
+  .right-panel .field-help {
+    font-size: 12px;
+  }
+  /* Libellé et champ côte à côte, quand le champ n'a qu'un seul réglage. */
+  .right-panel .field:has(> .field-label + :is(.select, .input-with-unit, .segmented, .props-material)):not(:has(> .segmented > :nth-child(3))) {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    align-items: center;
+    gap: 3px 8px;
+  }
+  .right-panel .field:has(> .field-label + :is(.select, .input-with-unit, .segmented, .props-material)):not(:has(> .segmented > :nth-child(3))) > .field-label {
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+  .right-panel .field:has(> .field-label + :is(.select, .input-with-unit, .segmented, .props-material)):not(:has(> .segmented > :nth-child(3))) > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .right-panel .select,
+  .right-panel .input-with-unit {
+    border-radius: var(--radius-sm);
+  }
+  .right-panel .select {
+    min-width: 0;
+    padding: 2px 6px;
+    font-size: 13px;
+  }
+  .right-panel .input-with-unit input {
+    padding: 2px 7px;
+    font-size: 13px;
+  }
+  .right-panel .input-with-unit .unit {
+    padding: 0 7px;
+    font-size: 12px;
+  }
+  .right-panel .input-with-unit .suggest-toggle {
+    width: 22px;
+  }
+  .right-panel .input-with-unit .spin button {
+    width: 20px;
+  }
+  .right-panel .input-with-unit .spin svg {
+    width: 11px;
+    height: 11px;
+  }
+  .right-panel .segmented {
+    gap: 4px;
+  }
+  .right-panel .segmented button {
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .right-panel .btn {
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: 13px;
+  }
+  /* X, Y et Z sur une ligne : lettre et valeur, l'unité est dite par le titre du groupe. */
+  .right-panel .limits-row.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .right-panel .limits-row.three .mini-field {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
+  .right-panel .limits-row.three .input-with-unit {
+    flex: 1;
+    min-width: 0;
+  }
+  .right-panel .limits-row.three :is(.unit, .spin, .suggest-toggle) {
+    display: none;
+  }
+  .right-panel .callout,
+  .right-panel .dof {
+    gap: 8px;
+    margin: 6px 0;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .right-panel .callout svg,
+  .right-panel .dof svg {
+    width: 15px;
+    height: 15px;
+  }
+  .right-panel details.advanced {
+    margin: 7px 0;
+  }
+  .right-panel details.advanced summary {
+    padding: 4px 8px;
+  }
+  .right-panel .checkbox-row {
+    gap: 8px;
+    min-height: 26px;
+  }
+  .right-panel .checkbox-row input {
+    width: 15px;
+    height: 15px;
+    flex: none;
+  }
+  .right-panel .props-list {
+    gap: 3px 10px;
+  }
+  /* Quatre choix : deux par ligne, sans couper les mots. */
+  .right-panel .segmented:has(> :nth-child(4)):not(:has(> :nth-child(5))) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .right-panel .fixed-row .btn {
+    white-space: nowrap;
+  }
+  .right-panel .sketch-row {
+    padding: 2px 6px;
+    font-size: 12.5px;
+  }
+  .right-panel .sketch-row strong {
+    flex: none;
+  }
+  .right-panel .sketch-row span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .left-panel .sim-part {
+    min-height: 26px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .left-panel .sim-part .color-swatch {
+    width: 13px;
+    height: 13px;
+  }
+  .right-panel .panel-actions {
+    padding: 8px 12px;
+  }
+  .right-panel .panel-actions .btn {
+    min-height: 30px;
+    white-space: nowrap;
+  }
+}
+
+/* Visserie : le nom s'abrège, jamais le nombre. */
+.joint-list .feature-texts .status-line.is-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.joint-list .feature-texts .status-line.is-count .summary {
+  flex: none;
+  overflow: visible;
 }

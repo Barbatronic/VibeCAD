@@ -120,7 +120,7 @@ export const ISSUE_MESSAGES: Record<FeatureIssueCode, string> = {
   POCKET_WITHOUT_SOLID: "Une poche retire de la matière : créez d’abord un volume avec une extrusion.",
   ENGRAVE_WITHOUT_SOLID: 'Une gravure se fait sur une pièce : créez d’abord un volume avec une extrusion.',
   POCKET_REMOVES_NOTHING:
-    "La poche ne retire aucune matière. Vérifiez le sens (bouton « Inverser ») ou la position du contour.",
+    "La poche ne retire aucune matière. Vérifiez le sens (« Côté opposé ») ou la position du contour.",
   POCKET_REMOVES_EVERYTHING: 'Cette poche retirerait toute la matière de la pièce.',
   DISJOINT_SOLID: "Ce volume ne touche pas le reste de la pièce : la pièce est maintenant faite de plusieurs morceaux séparés.",
   INVALID_SOLID: "Le résultat n’est pas un solide valide. Essayez une autre valeur ou un autre contour.",

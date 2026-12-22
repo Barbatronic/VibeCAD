@@ -6065,6 +6065,15 @@ export class AppController {
     this.selectInAssembly({ kind: 'instance', id: instanceId });
   }
 
+  /** Ouvre une liaison dans l'atelier Assembler, à son niveau (assemblage principal ou ensemble). */
+  openJoint(level: Id | null, jointId: Id): void {
+    if (this.state.mode.kind !== 'model') return this.explain('Terminez d’abord l’opération en cours.');
+    this.setWorkspace('assembly');
+    if ((this.state.doc.editingSubassembly ?? null) !== level) this.editSubassembly(level);
+    this.set({ rightPanelHidden: false });
+    this.selectInAssembly({ kind: 'joint', id: jointId });
+  }
+
   /** Bloc souple (ou rigide à nouveau) : ses liaisons internes deviennent réglables à cette insertion. */
   setBlockFlexible(instanceId: Id, on: boolean): void {
     this.commit(

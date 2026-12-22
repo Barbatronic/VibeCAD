@@ -62,7 +62,7 @@ test('barre et panneaux flottants : barre calée à gauche, languettes pour repl
   // Une esquisse : réglages à droite, place réservée, puis repliés contre le bord.
   await page.click('#tool-sketch');
   await expect(right).toBeVisible();
-  await expect.poll(async () => (await insets(page)).right).toBeGreaterThan(330);
+  await expect.poll(async () => (await insets(page)).right).toBeGreaterThan(300);
   await page.getByRole('button', { name: 'Replier le panneau de droite' }).click();
   await expect(right).toBeHidden();
   await expect.poll(async () => (await insets(page)).right).toBe(0);

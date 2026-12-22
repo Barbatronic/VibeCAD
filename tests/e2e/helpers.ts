@@ -220,8 +220,8 @@ export async function openExport(page: Page, format: 'STEP' | '3MF' | 'STL' | 'G
   return dialog;
 }
 
-/** Ouvre un onglet du volet de gauche (atelier Pièces ; sans effet ailleurs). */
-export async function showLeftTab(page: Page, tab: 'parts' | 'history' | 'parameters'): Promise<void> {
+/** Ouvre un onglet du volet de gauche (Pièces : historique, paramètres ; Assembler : liaisons, visserie). */
+export async function showLeftTab(page: Page, tab: 'parts' | 'history' | 'parameters' | 'joints' | 'fasteners'): Promise<void> {
   const button = page.locator(`#left-tab-${tab}`);
   if ((await button.count()) && (await button.getAttribute('aria-selected')) !== 'true') await button.click();
 }

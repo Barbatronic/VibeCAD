@@ -17,18 +17,26 @@ test('propriétés de la pièce : matière enregistrée, masse, encombrement, ce
 
   // Matière choisie dans Fabrication › Matières : la masse suit, et la simulation la propose.
   await expect(panel).toContainText('Non choisie (comptée en PLA)');
-  await panel.getByRole('button', { name: 'Changer…' }).click();
+  await panel.getByRole('button', { name: 'Matières du projet' }).click();
   await expect.poll(() => appState(page, (s) => [s.workspace, s.fabricationTab])).toEqual(['fabrication', 'materials']);
   await page.getByLabel('Matière de « Pièce 1 »').selectOption({ label: 'Acier (visserie, axes)' });
   expect(await appState(page, (s) => s.doc.parts[0].material)).toBe('steel');
   await page.click('#tab-parts');
   await expect(readout).toContainText('≈ 69,5 g');
   // Le panneau Propriétés, resté ouvert, montre la fiche choisie.
-  await expect(panel).toContainText('Acier (visserie, axes)');
+  await expect(panel.locator('select option:checked')).toHaveText('Acier (visserie, axes)');
+  // Matière changée depuis le panneau lui-même ; une section se replie.
+  await panel.locator('select').selectOption('');
+  await expect.poll(() => appState(page, (s) => s.doc.parts[0].make ?? null)).toBe(null);
+  await expect(panel).toContainText('≈ 11 g');
+  await panel.locator('select').selectOption({ label: 'Acier (visserie, axes)' });
+  await expect(panel.locator('select option:checked')).toHaveText('Acier (visserie, axes)');
+  await panel.getByRole('button', { name: /^Liaisons/ }).click();
+  await expect(panel.getByRole('button', { name: /^Liaisons/ })).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toContainText('≈ 69,5 g');
 
   // Centre de gravité : symbole dans la vue à la demande.
-  const box = panel.getByLabel(/centre de gravité/);
+  const box = panel.getByLabel(/centre de gravité/i);
   await expect(page.locator('.vp-centroid')).toHaveCount(0);
   await box.check();
   await expect(page.locator('.vp-centroid')).toHaveCount(1);
@@ -42,5 +50,5 @@ test('propriétés de la pièce : matière enregistrée, masse, encombrement, ce
   await expect(panel).toHaveCount(0);
 
   await page.click('#tab-simulation');
-  await expect(page.locator('#sim-material')).toHaveValue('steel');
+  await expect(page.locator('#sim-material option:checked')).toHaveText('Celle de la pièce : Acier (visserie, axes)');
 });
