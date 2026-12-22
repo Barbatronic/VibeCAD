@@ -4,6 +4,7 @@
  */
 import { sameEdgeRef } from '../domain/document';
 import type { EdgeRef, FaceRef, Id, Part } from '../domain/model';
+import { formatLength } from '../domain/units';
 import { pickFaceReference } from '../features/sketch/support';
 import type { MeshData } from '../geometry/kernel';
 import type { Vec3 } from '../math/vec';
@@ -94,4 +95,38 @@ export function edgeRefSegments(mesh: MeshData, refs: readonly EdgeRef[]): { a: 
     }
   }
   return out;
+}
+
+/** Effet d'un clic pendant le choix des arêtes, montré au survol : libellé et arêtes concernées. */
+export interface EdgePickHint {
+  action: 'add' | 'remove' | 'invalid';
+  label: string;
+  /** Rangs des arêtes à surligner dans le maillage affiché. */
+  edges: number[];
+}
+
+/** Ce que fera un clic sur cette arête ou cette face pendant un congé, un chanfrein ou un bord plié. */
+export function edgePickHint(
+  mesh: MeshData,
+  pick: { kind: 'face' | 'edge'; index: number },
+  part: Part,
+  feature: { id: Id; type: 'fillet' | 'chamfer' | 'flange'; params: { edges: readonly EdgeRef[] } },
+): EdgePickHint {
+  const noun = feature.type === 'fillet' ? 'ce congé' : feature.type === 'chamfer' ? 'ce chanfrein' : 'ce bord plié';
+  const chosen = (ref: EdgeRef) => feature.params.edges.some((e) => sameEdgeRef(e, ref));
+  if (pick.kind === 'edge') {
+    const edge = mesh.edges[pick.index];
+    const r = edgeRefFromPick(mesh, pick.index, part, feature.id);
+    if (!edge || r.kind === 'invalid') return { action: 'invalid', label: 'Arête non utilisable', edges: edge ? [pick.index] : [] };
+    if (r.kind === 'blend') return { action: 'remove', label: `Retirer ${noun}`, edges: [pick.index] };
+    const size = edge.curve === 'circle' && edge.circle ? `Ø ${formatLength(edge.circle.radius * 2)}` : formatLength(edge.length);
+    return chosen(r.ref) ? { action: 'remove', label: `Retirer l’arête · ${size}`, edges: [pick.index] } : { action: 'add', label: `Arête · ${size}`, edges: [pick.index] };
+  }
+  const around = mesh.edges.flatMap((e, i) => (e.faces.length >= 2 && e.faces.includes(pick.index) ? [i] : []));
+  if (feature.type === 'flange') return { action: 'invalid', label: 'Cliquez une arête du bord', edges: [] };
+  if (blendIndexOf(mesh, pick.index, feature.id) !== null) return { action: 'remove', label: `Retirer ${noun}`, edges: around };
+  const refs = faceEdgeRefs(mesh, pick.index, part, feature.id);
+  if (refs.length === 0) return { action: 'invalid', label: 'Face non utilisable', edges: [] };
+  const count = `${refs.length} arête${refs.length > 1 ? 's' : ''}`;
+  return refs.every(chosen) ? { action: 'remove', label: `Face entière : retirer ${count}`, edges: around } : { action: 'add', label: `Face entière : ${count}`, edges: around };
 }

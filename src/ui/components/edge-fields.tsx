@@ -33,7 +33,6 @@ export function EdgeSelectionField(props: { edges: readonly EdgeRef[]; onClear: 
             </Button>
           ) : null}
         </div>
-        {props.xray ? <span class="field-help">Cliquez une arête pour l’ajouter ou la retirer, ou une face pour toutes ses arêtes. Cliquez une ligne de la liste pour repérer son arête.</span> : null}
         {n > 0 && props.onRemove ? (
           <ol class="edge-list" id="draft-edge-list">
             {props.edges.map((e, i) => {

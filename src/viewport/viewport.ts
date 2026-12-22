@@ -83,6 +83,8 @@ export interface ViewPartInput {
   layerAxis?: [number, number, number];
   /** Arêtes cachées montrées en pointillés, et cliquables à travers la matière. */
   xray?: boolean;
+  /** Une opération attend des arêtes de cette pièce : arêtes plus marquées. */
+  pickEdges?: boolean;
   /** Aperçu translucide (opération qui retire de la matière : la poche se voit dans la pièce). */
   seeThrough?: boolean;
   /** Marquages de surface (gravures sans profondeur), en coordonnées de la pièce : traits et surfaces. */
@@ -124,6 +126,11 @@ export interface ViewportInput {
   trace?: { points: Vec3[]; at: Vec3 | null } | null;
   /** Pendant l'édition d'une opération : la vue accepte les clics sur arêtes et faces (congé…). */
   featurePicking?: boolean;
+  /**
+   * Choix d'arêtes : `only`, l'opération demande des arêtes (portée large, arêtes utilisables
+   * seulement) ; `also`, une arête ou une face (mesure, plan, axe…).
+   */
+  edgePicking?: 'only' | 'also' | null;
   /** Compteur de demandes de cadrage : la vue cadre le contenu quand il change. */
   fitRequest?: number;
   /**
@@ -209,6 +216,8 @@ export interface ModelPick {
 export interface ViewportEvents {
   onPick(pick: ModelPick | null, info: { shift: boolean; double: boolean }): void;
   onHover(pick: ModelPick | null): void;
+  /** Effet d'un clic sur l'élément survolé pendant le choix d'arêtes (null : surlignage ordinaire). */
+  edgeHint?(pick: ModelPick): { action: 'add' | 'remove' | 'invalid'; label: string; edges: number[] } | null;
   onPlanePick(plane: PlaneName): void;
   onSketchPointer(type: 'move' | 'down' | 'up' | 'leave', p: Vec2, mods: { shift: boolean; alt: boolean; double?: boolean }): void;
   onSketchLabel(constraintId: string, action: 'select' | 'edit', additive: boolean): void;
@@ -228,7 +237,16 @@ export interface ViewportEvents {
   onGizmo?(event: { phase: 'start' | 'move' | 'end'; handle: GizmoHandle; value: number; shift: boolean }): void;
 }
 
-const EDGE_PICK_PX = 6;
+/** Portée de sélection d'une arête (px écran), à la souris et au doigt, selon ce que l'outil attend. */
+const EDGE_REACH = { mouse: { default: 6, also: 8, only: 12 }, touch: { default: 12, also: 16, only: 22 } };
+/** Deux arêtes à moins de cet écart (px) sont confondues à l'écran : la plus proche de l'œil l'emporte. */
+const EDGE_TIE_PX = 2;
+/** L'arête survolée reste désignée tant qu'une autre n'est pas plus proche de cet écart (px). */
+const EDGE_STICK_PX = 3;
+/** Arête cachée cliquable à travers la pièce : elle cède la place à une arête visible jusqu'à cet écart (px). */
+const EDGE_HIDDEN_PENALTY_PX = 8;
+/** Contour sombre des surlignages d'arête : lisible sur une pièce claire comme sur une pièce foncée. */
+const EDGE_CASING = '#10161f';
 /** Cube de navigation : côté (px) et marge depuis le coin inférieur gauche. */
 const VIEW_CUBE_SIZE = 156;
 const VIEW_CUBE_MARGIN = 8;
@@ -321,6 +339,11 @@ export class Viewport {
   private touchPending: { id: number; start: PointerEvent; started: boolean } | null = null;
   private lastClick: { x: number; y: number; time: number } | null = null;
   private hoverPending: PointerEvent | null = null;
+  /** Dernier survol à la souris : refait quand la pièce affichée change sous un pointeur immobile. */
+  private lastHover: PointerEvent | null = null;
+  /** Arête survolée (elle garde la main sur ses voisines : le clic prend celle qui est surlignée). */
+  private hoverEdge: { partId: Id; index: number } | null = null;
+  private pickTip: HTMLDivElement | null = null;
   private lastPixelSize = 0;
   private lastFitRequest = 0;
   private lastFrame: readonly number[] | null = null;
@@ -393,6 +416,7 @@ export class Viewport {
     if (this.hoverPending) {
       const e = this.hoverPending;
       this.hoverPending = null;
+      this.lastHover = e;
       this.updateHover(e);
     }
     if (!this.needsRender && !animating) return;
@@ -678,7 +702,7 @@ export class Viewport {
       const existing = this.parts.get(p.partId);
       const style = this.input.displayStyle ?? 'shaded-edges';
       const edgeWidth = this.input.edgeWidth ?? 1;
-      const signature = `${p.meshKey}|${p.color}|${p.opacity ?? 1}|${p.finish ?? ''}|${p.layers ?? ''}|${p.layerAxis?.join(',') ?? ''}|${p.appearance}|${style}|${edgeWidth}|${p.faceColors?.join(',') ?? ''}|${p.markings ? markingsKey(p.markings) : ''}|${p.xray ? 'x' : ''}|${p.seeThrough ? 't' : ''}`;
+      const signature = `${p.meshKey}|${p.color}|${p.opacity ?? 1}|${p.finish ?? ''}|${p.layers ?? ''}|${p.layerAxis?.join(',') ?? ''}|${p.appearance}|${style}|${edgeWidth}|${p.faceColors?.join(',') ?? ''}|${p.markings ? markingsKey(p.markings) : ''}|${p.xray ? 'x' : ''}|${p.seeThrough ? 't' : ''}|${p.pickEdges ? 'e' : ''}`;
       if (!p.mesh || !p.meshKey) {
         if (existing) {
           this.partsGroup.remove(existing.group);
@@ -692,10 +716,15 @@ export class Viewport {
           this.partsGroup.remove(existing.group);
           existing.dispose();
         }
-        const obj = new PartObject(p.partId, p.meshKey, p.mesh, p.color, p.appearance, this.palette, style, edgeWidth, p.opacity ?? 1, p.faceColors, p.markings, p.finish, p.layers, p.layerAxis, !!p.xray, !!p.seeThrough);
+        const obj = new PartObject(p.partId, p.meshKey, p.mesh, p.color, p.appearance, this.palette, style, edgeWidth, p.opacity ?? 1, p.faceColors, p.markings, p.finish, p.layers, p.layerAxis, !!p.xray, !!p.seeThrough, !!p.pickEdges);
         obj.setResolution(this.width, this.height);
         // Pièce reconstruite : sa surbrillance de survol sera refaite au prochain mouvement.
-        if (this.hoverOverlayKey?.startsWith(`${p.partId}:`)) this.hoverOverlayKey = null;
+        if (this.hoverOverlayKey?.startsWith(`${p.partId}:`)) {
+          this.hoverOverlayKey = null;
+          this.hoverEdge = null;
+          // Choix d'arêtes : refaite tout de suite, les rangs des arêtes ont changé sous le pointeur.
+          if (this.input.edgePicking === 'only') this.hoverPending ??= this.lastHover;
+        }
         obj.group.userData.signature = signature;
         this.parts.set(p.partId, obj);
         this.partsGroup.add(obj.group);
@@ -1353,6 +1382,8 @@ export class Viewport {
     const key = JSON.stringify([edges, focused]);
     if (key === this.chosenEdgeKey) return;
     this.chosenEdgeKey = key;
+    // Arête ajoutée ou retirée sous un pointeur immobile : le surlignage dit tout de suite l'effet du clic suivant.
+    if (this.lastHover && !this.hoverPending) this.hoverPending = this.lastHover;
     for (const o of [this.chosenEdgeObject, this.focusedEdgeObject]) if (o) this.disposeOverlay(o);
     this.chosenEdgeObject = null;
     this.focusedEdgeObject = null;
@@ -1432,6 +1463,8 @@ export class Viewport {
       // La géométrie d'une face partage les attributs du maillage de la pièce : seul l'index est propre.
       if (o instanceof LineSegments2) o.geometry.dispose();
       (o.material as Material).dispose();
+      // Bord sombre d'un surlignage d'arête : même géométrie, son propre matériau.
+      for (const child of o.children) if (child instanceof LineSegments2) child.material.dispose();
     }
   }
 
@@ -2113,6 +2146,7 @@ export class Viewport {
       return;
     }
     if (e.buttons === 0) this.hoverPending = e;
+    else this.showPickTip(null, null);
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -2166,6 +2200,8 @@ export class Viewport {
   };
 
   private onPointerLeave = (): void => {
+    this.lastHover = null;
+    this.hoverPending = null;
     if (this.input.mode === 'sketch') this.events.onSketchPointer('leave', { x: 0, y: 0 }, { shift: false, alt: false });
     this.clearHover();
     this.events.onHover(null);
@@ -2223,8 +2259,10 @@ export class Viewport {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const camera = this.rig.camera;
-    let best: (ModelPick & { distance: number }) | null = null;
-    let bestPx = EDGE_PICK_PX;
+    const need = this.input.edgePicking ?? 'default';
+    const reachPx = EDGE_REACH[e.pointerType === 'touch' ? 'touch' : 'mouse'][need];
+    /** Point le plus proche de chaque arête à portée. */
+    const near: { part: PartObject; index: number; px: number; point: Vector3; depth: number }[] = [];
     const a = new Vector3();
     const b = new Vector3();
     const wa = new Vector3();
@@ -2243,15 +2281,19 @@ export class Viewport {
       if (bs) {
         sphere.copy(bs).applyMatrix4(part.group.matrixWorld);
         const depth = camera.position.distanceTo(sphere.center);
-        const margin = EDGE_PICK_PX * 2 * pxAtTarget * Math.max(1, depth / targetDistance);
+        const margin = reachPx * 2 * pxAtTarget * Math.max(1, depth / targetDistance);
         if (ray.distanceToPoint(sphere.center) > sphere.radius + margin) continue;
       }
       const pos = part.data.edgePositions;
       // Tri par arête : celle dont la sphère englobante passe loin du rayon n'est pas projetée.
       const spheres = edgeSpheres(part.data);
       const placed = !part.group.matrixAutoUpdate;
-      const reach = EDGE_PICK_PX * 2 * pxAtTarget * Math.max(1, (bs ? camera.position.distanceTo(sphere.center) + sphere.radius : targetDistance) / targetDistance);
+      const reach = reachPx * 2 * pxAtTarget * Math.max(1, (bs ? camera.position.distanceTo(sphere.center) + sphere.radius : targetDistance) / targetDistance);
       part.data.edges.forEach((edge, edgeIndex) => {
+        // Raccord d'une surface courbe : ce n'est pas une arête entre deux faces.
+        if (need === 'only' && edge.faces.length < 2) return;
+        let bestPx = reachPx;
+        let found: (typeof near)[number] | null = null;
         edgeCenter.set(spheres[4 * edgeIndex]!, spheres[4 * edgeIndex + 1]!, spheres[4 * edgeIndex + 2]!);
         if (placed) edgeCenter.applyMatrix4(part.group.matrix);
         if (ray.distanceToPoint(edgeCenter) > spheres[4 * edgeIndex + 3]! + reach) return;
@@ -2280,17 +2322,55 @@ export class Viewport {
           // l'écran n'est pas linéaire en 3D avec la perspective).
           ray.distanceSqToSegment(wa, wb, onRay, onSegment);
           const depth = onRay.distanceTo(ray.origin);
-          // Arêtes cachées montrées (choix des arêtes d'un congé) : cliquables à travers la matière.
-          if (!part.xray && facePick && depth > facePick.distance + Math.max(0.5, facePick.distance * 0.002)) continue;
           bestPx = d;
-          best = { partId: part.partId, kind: 'edge', index: edgeIndex, point: { x: onSegment.x, y: onSegment.y, z: onSegment.z }, distance: depth };
+          found = { part, index: edgeIndex, px: d, point: onSegment.clone(), depth };
         }
+        if (found) near.push(found);
       });
     }
-    return best ?? facePick;
+    const chosen = this.chooseEdge(near, objects);
+    this.raycaster.setFromCamera(ndc, camera);
+    if (!chosen) return facePick;
+    return { partId: chosen.part.partId, kind: 'edge', index: chosen.index, point: { x: chosen.point.x, y: chosen.point.y, z: chosen.point.z }, distance: chosen.depth };
+  }
+
+  /**
+   * Arête désignée parmi celles à portée du pointeur : la plus proche à l'écran, la plus proche de
+   * l'œil si elles se confondent. Une arête derrière la matière est écartée, ou passe après les
+   * visibles quand les arêtes cachées sont cliquables.
+   */
+  private chooseEdge<T extends { part: PartObject; index: number; px: number; point: Vector3; depth: number }>(near: T[], objects: PartObject[]): T | null {
+    const at = new Vector3();
+    const hidden = (c: T): boolean => {
+      // Rayon vers l'arête elle-même : sur une face fuyante, celui du pointeur touche bien plus près.
+      at.copy(c.point).project(this.rig.camera);
+      this.raycaster.setFromCamera(new Vector2(at.x, at.y), this.rig.camera);
+      const depth = c.point.distanceTo(this.raycaster.ray.origin);
+      const hit = this.raycastParts(objects);
+      return !!hit && depth > hit.distance + Math.max(0.5, hit.distance * 0.002);
+    };
+    near.sort((a, b) => a.px - b.px);
+    const kept: { c: T; score: number }[] = [];
+    for (const c of near) {
+      const best = kept.length ? Math.min(...kept.map((k) => k.score)) : Infinity;
+      // Triées par distance : plus loin, rien ne peut encore l'emporter.
+      if (c.px > best + EDGE_STICK_PX) break;
+      const covered = hidden(c);
+      if (covered && !c.part.xray) continue;
+      kept.push({ c, score: c.px + (covered ? EDGE_HIDDEN_PENALTY_PX : 0) });
+    }
+    if (!kept.length) return null;
+    const best = Math.min(...kept.map((k) => k.score));
+    const held = kept.find((k) => this.hoverEdge?.partId === k.c.part.partId && this.hoverEdge.index === k.c.index);
+    if (held && held.score <= best + EDGE_STICK_PX) return held.c;
+    const front = Math.min(...kept.filter((k) => k.score <= best + EDGE_TIE_PX).map((k) => k.c.depth));
+    // À profondeur égale (arêtes d'un même coin), la plus proche du pointeur.
+    return kept.filter((k) => k.score <= best + EDGE_TIE_PX && k.c.depth <= front * 1.01).sort((a, b) => a.score - b.score)[0]!.c;
   }
 
   private clearHover(): void {
+    this.hoverEdge = null;
+    this.showPickTip(null, null);
     if (this.hoverOverlay) {
       this.disposeOverlay(this.hoverOverlay);
       this.hoverOverlay = null;
@@ -2350,9 +2430,12 @@ export class Viewport {
         return;
       }
     }
+    const hint = pick && pick.kind !== 'vertex' ? (this.events.edgeHint?.(pick) ?? null) : null;
+    this.hoverEdge = pick?.kind === 'edge' ? { partId: pick.partId, index: pick.index } : null;
+    this.showPickTip(e, hint);
     // Même élément que la dernière fois : la surbrillance reste (la recréer à chaque mouvement de
     // souris jetait un matériau neuf et forçait la recompilation de son shader).
-    const key = pick ? `${pick.partId}:${pick.kind}:${pick.index}` : null;
+    const key = pick ? `${pick.partId}:${pick.kind}:${pick.index}:${hint?.action ?? ''}` : null;
     if (key && key === this.hoverOverlayKey && this.hoverOverlay) {
       this.events.onHover(pick);
       return;
@@ -2360,10 +2443,9 @@ export class Viewport {
     if (this.hoverOverlay) this.clearHoverOverlayOnly();
     if (pick) {
       const part = this.parts.get(pick.partId);
-      const overlay =
-        pick.kind === 'face' || pick.kind === 'vertex'
-          ? part?.faceOverlay(pick.index, hatchMaterial(this.palette.hover, 0.35))
-          : part?.edgeOverlay(pick.index, this.resolved(fatLineMaterial(this.palette.hover, 4, { depthTest: false })));
+      const edges = hint ? hint.edges : pick.kind === 'edge' ? [pick.index] : null;
+      const color = !hint ? this.palette.hover : hint.action === 'add' ? this.palette.sketchHover : hint.action === 'remove' ? this.palette.error : this.palette.stale;
+      const overlay = edges ? this.edgeHighlight(part, edges, color) : part?.faceOverlay(pick.index, hatchMaterial(this.palette.hover, 0.35));
       if (overlay && part) {
         this.placeOverlay(overlay, part);
         this.overlayGroup.add(overlay);
@@ -2375,6 +2457,43 @@ export class Viewport {
     this.renderer.domElement.style.cursor = pick ? (this.input.dragTargets?.includes(pick.partId) ? 'grab' : 'pointer') : this.baseCursor();
     this.events.onHover(pick);
     this.requestRender();
+  }
+
+  /** Surlignage d'arêtes : trait vif bordé de sombre, par-dessus l'aperçu translucide de l'opération. */
+  private edgeHighlight(part: PartObject | undefined, edges: readonly number[], color: string): LineSegments2 | null {
+    const material = this.resolved(fatLineMaterial(color, 4.5, { depthTest: false }));
+    const line = part?.edgesOverlay(edges, material) ?? null;
+    if (!line) {
+      material.dispose();
+      return null;
+    }
+    material.transparent = true;
+    line.renderOrder = 42;
+    const casing = this.resolved(fatLineMaterial(EDGE_CASING, 8, { depthTest: false }));
+    casing.transparent = true;
+    const border = new LineSegments2(line.geometry, casing);
+    border.renderOrder = 41;
+    line.add(border);
+    return line;
+  }
+
+  /** Étiquette près du pointeur : ce que fera le clic (à la souris). */
+  private showPickTip(e: PointerEvent | null, hint: { action: string; label: string } | null): void {
+    if (!e || !hint || e.pointerType === 'touch') {
+      if (this.pickTip) this.pickTip.hidden = true;
+      return;
+    }
+    if (!this.pickTip) {
+      this.pickTip = document.createElement('div');
+      this.pickTip.className = 'vp-pick-tip';
+      this.pickTip.setAttribute('aria-hidden', 'true');
+      this.container.appendChild(this.pickTip);
+    }
+    const rect = this.container.getBoundingClientRect();
+    this.pickTip.hidden = false;
+    this.pickTip.dataset.action = hint.action;
+    this.pickTip.textContent = hint.label;
+    this.pickTip.style.transform = `translate(${Math.round(e.clientX - rect.left + 16)}px, ${Math.round(e.clientY - rect.top + 18)}px)`;
   }
 
   /** Les surlignages suivent le placement de la pièce (assemblage). */

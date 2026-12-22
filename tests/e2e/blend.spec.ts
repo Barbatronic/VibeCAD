@@ -41,3 +41,32 @@ test('congé sur des arêtes choisies à la souris, avec aperçu', async ({ page
   await expect(history.locator('.feature-main', { hasText: 'Congé 1' })).toBeVisible();
   await page.screenshot({ path: 'tests/output/e2e-conge.png' });
 });
+
+test('choix d’une arête : visée approximative, étiquette et surlignage avant le clic', async ({ page }) => {
+  await openApp(page);
+  await buildPlateViaUi(page);
+  await page.waitForTimeout(400);
+  await clickTool(page, 'tool-fillet');
+  const tip = page.locator('.vp-pick-tip');
+  const count = () => appState(page, (s) => s.mode.draft?.feature.params.edges.length ?? -1);
+  // À côté de l'arête supérieure avant (60 mm), du côté du vide : elle est désignée quand même.
+  const edge = await worldToScreen(page, 30, 0, 5);
+  const inside = await worldToScreen(page, 30, 4, 5);
+  const n = Math.hypot(edge.x - inside.x, edge.y - inside.y);
+  const near = { x: edge.x + ((edge.x - inside.x) / n) * 9, y: edge.y + ((edge.y - inside.y) / n) * 9 };
+  await page.mouse.move(near.x, near.y);
+  await expect(tip).toHaveText('Arête · 60 mm');
+  await expect(tip).toHaveAttribute('data-action', 'add');
+  await page.mouse.click(near.x, near.y);
+  await expect.poll(count).toBe(1);
+  // Sans bouger, l'étiquette dit que le clic suivant la retire.
+  await expect(tip).toHaveText(/^Retirer /);
+  await page.mouse.click(near.x, near.y);
+  await expect.poll(count).toBe(0);
+  // Au milieu d'une face : toutes ses arêtes, annoncées.
+  const face = await worldToScreen(page, 42, 15, 5);
+  await page.mouse.move(face.x, face.y);
+  await expect(tip).toHaveText(/^Face entière : \d+ arêtes$/);
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+});

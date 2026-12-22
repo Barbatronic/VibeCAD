@@ -7363,3 +7363,33 @@ button.versions-conflict-name:hover {
     animation: none;
   }
 }
+
+/* ------------------------------------------------------------------ Choix d'une arête dans la vue */
+
+/* Étiquette près du pointeur : ce que fera le clic. */
+.vp-pick-tip {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 0;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: #10161f;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.vp-pick-tip[data-action='add'] {
+  box-shadow: inset 3px 0 0 var(--vp-sketch-hover);
+}
+
+.vp-pick-tip[data-action='remove'] {
+  box-shadow: inset 3px 0 0 var(--vp-error);
+}
+
+.vp-pick-tip[data-action='invalid'] {
+  color: #c3ccd8;
+}

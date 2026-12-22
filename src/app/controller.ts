@@ -115,7 +115,7 @@ import { activeCount, insertionPoint, isRolledBack, normalizeRollback, rolledBac
 import type { Projection, StandardView } from '../viewport/camera-rig';
 import type { AssemblyDragEvent, ModelPick, Viewport } from '../viewport/viewport';
 import { activePart, exportAvailability, lockedReason, measureAvailability, partLocked, planarFaceSelected, sketchAvailability, suggestedSketch, toolAvailability } from './availability';
-import { blendIndexFromFacePick, edgeRefFromPick, faceEdgeRefs, toggleEdge, toggleFaceEdges } from './edges';
+import { blendIndexFromFacePick, edgePickHint, edgeRefFromPick, faceEdgeRefs, toggleEdge, toggleFaceEdges, type EdgePickHint } from './edges';
 import type { Store } from './store';
 import { fastenerColor, fastenerForHole, fastenerMesh, holeFromPick, holeOf, placeFasteners, sizeFitsHole, type FastenerPlacement } from './fasteners';
 import { toGlb, type GltfMesh, type GltfNode } from '../io/gltf';
@@ -2114,6 +2114,18 @@ export class AppController {
       if (preview?.mesh) return preview.mesh;
     }
     return s.display[partId]?.mesh ?? null;
+  }
+
+  /** Effet d'un clic pendant le choix d'arêtes (congé, chanfrein, bord plié) ; null hors de ces opérations. */
+  edgePickHint(pick: ModelPick): EdgePickHint | null {
+    const mode = this.state.mode;
+    if (mode.kind !== 'feature' || pick.kind === 'vertex') return null;
+    const feature = mode.draft.feature;
+    if (feature.type !== 'fillet' && feature.type !== 'chamfer' && feature.type !== 'flange') return null;
+    if (pick.partId !== mode.draft.partId) return { action: 'invalid', label: 'Autre pièce', edges: [] };
+    const mesh = this.displayedMesh(pick.partId);
+    const part = findPart(this.state.doc, pick.partId);
+    return mesh && part ? edgePickHint(mesh, { kind: pick.kind, index: pick.index }, part, feature) : null;
   }
 
   /** Clic dans la vue pendant l'édition d'un congé ou d'un chanfrein : ajoute ou retire une arête. */

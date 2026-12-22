@@ -101,6 +101,20 @@ export function markingsKey(m: PartMarkings): string {
   return `${m.color}|${m.lines.map(first).join(';')}|${m.fills.map((f) => first(f.outer)).join(';')}`;
 }
 
+/** Arêtes à choisir : trait clair sur une pièce foncée, foncé sur une pièce claire. */
+const PICK_EDGE_LIGHT = '#aebccd';
+const PICK_EDGE_DARK = '#1a222d';
+
+/** Contraste de deux couleurs (1 à 21, formule du WCAG). */
+function contrast(a: string, b: string): number {
+  const light = (hex: string) => {
+    const c = new Color(hex); // composantes linéaires
+    return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  };
+  const [la, lb] = [light(a), light(b)];
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
 export class PartObject {
   readonly group = new Group();
   readonly faces: Mesh;
@@ -136,6 +150,8 @@ export class PartObject {
     readonly xray = false,
     /** Aperçu d'une opération qui retire de la matière : pièce translucide, la poche se voit dedans. */
     private readonly seeThrough = false,
+    /** Une opération attend des arêtes de cette pièce : traits plus épais, clairs sur une pièce foncée. */
+    private readonly pickEdges = false,
   ) {
     // Le mode d'affichage ne concerne que les pièces « normales » (pas les aperçus d'outil, fantômes…).
     const styled = appearance === 'normal' || appearance === 'preview' ? style : 'shaded-edges';
@@ -159,7 +175,7 @@ export class PartObject {
     this.faces.userData = { partId, kind: 'part-faces' };
     const edgeGeometry = new LineSegmentsGeometry();
     edgeGeometry.setPositions(data.edgePositions);
-    this.edges = new LineSegments2(edgeGeometry, this.edgeMaterial(appearance, palette, styled, edgeWidth));
+    this.edges = new LineSegments2(edgeGeometry, this.edgeMaterial(appearance, palette, styled, pickEdges ? Math.max(1.8, edgeWidth) : edgeWidth, color));
     this.edges.userData = { partId, kind: 'part-edges' };
     if (styled === 'shaded' || styled === 'render') this.edges.visible = false;
     // Rendu : les pièces portent leur ombre (sur le sol et entre elles).
@@ -172,7 +188,7 @@ export class PartObject {
     if (styled === 'hidden-lines' || xray) {
       // Arêtes cachées : dessinées seulement là où la matière les masque (test de profondeur inversé).
       // (En mode transparent, les faces n'écrivent pas la profondeur : toutes les arêtes se voient.)
-      const material = fatLineMaterial(palette.edge, Math.max(0.5, edgeWidth * 0.8), { dashed: true, opacity: 0.55 });
+      const material = fatLineMaterial(this.edgeColor(palette, color), Math.max(0.5, edgeWidth * 0.8), { dashed: true, opacity: 0.55 });
       material.dashSize = 1.2;
       material.gapSize = 1;
       material.depthFunc = GreaterDepth;
@@ -266,7 +282,13 @@ export class PartObject {
     }
   }
 
-  private edgeMaterial(appearance: PartAppearance, palette: ViewportPalette, style: DisplayStyle, width: number): LineMaterial {
+  /** Couleur des arêtes ; pendant leur choix, celle qui se détache le mieux de la pièce si l'habituelle s'y confond. */
+  private edgeColor(palette: ViewportPalette, partColor: string): string {
+    if (!this.pickEdges || contrast(palette.edge, partColor) >= 3) return palette.edge;
+    return contrast(PICK_EDGE_LIGHT, partColor) > contrast(PICK_EDGE_DARK, partColor) ? PICK_EDGE_LIGHT : PICK_EDGE_DARK;
+  }
+
+  private edgeMaterial(appearance: PartAppearance, palette: ViewportPalette, style: DisplayStyle, width: number, partColor: string): LineMaterial {
     const color =
       style === 'monochrome'
         ? '#111111'
@@ -276,7 +298,7 @@ export class PartObject {
             ? palette.previewCut
             : appearance === 'stale'
               ? palette.stale
-              : palette.edge;
+              : this.edgeColor(palette, partColor);
     const opacity = appearance === 'dimmed' ? 0.35 : appearance === 'ghost' ? 0.2 : 1;
     // Fil de fer : toutes les arêtes, même derrière la matière.
     const m = fatLineMaterial(color, width, { opacity, depthTest: style !== 'wireframe' });

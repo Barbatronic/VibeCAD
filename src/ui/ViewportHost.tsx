@@ -564,6 +564,7 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
     const previewPart = mode === 'feature' && s.mode.kind === 'feature' && s.mode.draft.partId === p.id ? s.preview?.parts[p.id] : undefined;
     // Choix des arêtes d'un congé ou d'un chanfrein : arêtes cachées en pointillés, cliquables.
     const blending = s.mode.kind === 'feature' && (s.mode.draft.feature.type === 'fillet' || s.mode.draft.feature.type === 'chamfer');
+    const pickPart = s.mode.kind === 'feature' && (blending || s.mode.draft.feature.type === 'flange') ? s.mode.draft.partId : null;
     const xrayPart = blending && s.blendXray && s.mode.kind === 'feature' ? s.mode.draft.partId : null;
     if (previewPart?.mesh && previewPart.meshKey) {
       // Opération qui retire de la matière (poche, perçage…) : la pièce translucide laisse voir la poche.
@@ -576,6 +577,7 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
         mesh: previewPart.mesh,
         appearance: 'preview',
         ...(xrayPart === p.id ? { xray: true } : {}),
+        ...(pickPart === p.id ? { pickEdges: true } : {}),
         ...(cutting ? { seeThrough: true } : {}),
       };
     }
@@ -611,6 +613,7 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
                 ? 'stale'
                 : 'normal',
       ...(xrayPart === p.id ? { xray: true } : {}),
+      ...(pickPart === p.id ? { pickEdges: true } : {}),
     };
   });
   if (context) {
@@ -670,6 +673,14 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
   const tool = mode === 'feature' && s.preview?.tool ? { key: s.preview.tool.key, mesh: s.preview.tool.mesh, kind: s.preview.tool.kind } : null;
   const measure = s.mode.kind === 'measure' && s.mode.info?.segment ? s.mode.info.segment : null;
   const featurePicking = s.mode.kind === 'feature' && (s.mode.draft.feature.type === 'fillet' || s.mode.draft.feature.type === 'chamfer' || s.mode.draft.feature.type === 'pattern' || s.mode.draft.feature.type === 'mirror' || s.mode.draft.feature.type === 'split' || s.mode.draft.feature.type === 'draft' || s.mode.draft.feature.type === 'plane' || s.mode.draft.feature.type === 'axis' || (s.mode.draft.feature.type === 'revolve' && s.mode.draft.fields.pick === 'axis') || (s.mode.draft.feature.type === 'extrude' && s.mode.draft.fields.pick === 'upTo') || s.mode.draft.feature.type === 'shell' || s.mode.draft.feature.type === 'flange' || s.mode.draft.feature.type === 'servo');
+  // Outils qui demandent des arêtes, ou une arête aussi bien qu'une face : portée de sélection élargie.
+  const draftType = s.mode.kind === 'feature' ? s.mode.draft.feature.type : null;
+  const edgePicking: ViewportInput['edgePicking'] =
+    draftType === 'fillet' || draftType === 'chamfer' || draftType === 'flange'
+      ? 'only'
+      : s.mode.kind === 'measure' || s.mode.kind === 'fastener' || draftType === 'axis' || draftType === 'plane' || draftType === 'revolve' || draftType === 'pattern' || draftType === 'servo'
+        ? 'also'
+        : null;
   // Arêtes déjà choisies (congé, chanfrein, bord plié) : surlignées sur la pièce d'avant l'opération.
   const draft = s.mode.kind === 'feature' ? s.mode.draft : null;
   const draftEdges = draft && (draft.feature.type === 'fillet' || draft.feature.type === 'chamfer' || draft.feature.type === 'flange') ? draft.feature.params.edges : [];
@@ -770,7 +781,7 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
       }
     }
   }
-  return { mode: mode === 'joint' || mode === 'fastener' || mode === 'pick-fab-face' || mode === 'pick-sim-face' ? 'model' : mode, parts, tool, sketches, session, selection: cut ? [] : selection, measure, featurePicking, fitRequest: s.fitRequest, sectionFaces, points, datumPlanes, datumAxes, bendLines, images, chosenEdges, focusedEdges, gizmo, anchors, spotlight: mode === 'model' ? spotlightId : null };
+  return { mode: mode === 'joint' || mode === 'fastener' || mode === 'pick-fab-face' || mode === 'pick-sim-face' ? 'model' : mode, parts, tool, sketches, session, selection: cut ? [] : selection, measure, featurePicking, edgePicking, fitRequest: s.fitRequest, sectionFaces, points, datumPlanes, datumAxes, bendLines, images, chosenEdges, focusedEdges, gizmo, anchors, spotlight: mode === 'model' ? spotlightId : null };
 }
 
 /**
@@ -1228,6 +1239,7 @@ export function ViewportHost() {
       v = new Viewport(container.current, {
         onPick: (pick, info) => c.handlePick(pick, info),
         onHover: (pick) => c.setHover(pick),
+        edgeHint: (pick) => c.edgePickHint(pick),
         onAssemblyDrag: (event) => c.assemblyDrag(event),
         onGizmo: (event) => c.gizmoDrag(event),
         onPlanePick: (plane) => c.pickPlane(plane),

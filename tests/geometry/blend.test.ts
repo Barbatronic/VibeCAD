@@ -6,7 +6,7 @@ import type { GeometryKernel } from '../../src/geometry/kernel';
 import { parseNativeFile, serializeDocument } from '../../src/io/native-format';
 import { removeEntities } from '../../src/sketch/model';
 import { getKernel } from '../helpers/kernel';
-import { faceEdgeRefs, toggleFaceEdges } from '../../src/app/edges';
+import { edgePickHint, faceEdgeRefs, toggleFaceEdges } from '../../src/app/edges';
 import { buildPlateDocument, cornerEdge, setDimension, topFrontEdge } from '../helpers/plate';
 
 let kernel: GeometryKernel;
@@ -17,6 +17,22 @@ beforeAll(async () => {
 const PLATE = 9000 - Math.PI * 9 * 5;
 
 describe('congés et chanfreins', () => {
+  it('annonce l’effet d’un clic sur une arête ou une face', () => {
+    const { doc, ids } = buildPlateDocument();
+    const part = findPart(doc, ids.partId)!;
+    const engine = new RecomputeEngine(kernel, { get: () => undefined });
+    const [res] = engine.evaluateDocument(doc);
+    const mesh = engine.meshOf(res!, { linearDeflection: 0.05, angularDeflection: 0.3 })!;
+    const top = mesh.faces.findIndex((f) => f.plane && f.plane.normal.z > 0.9);
+    const refs = faceEdgeRefs(mesh, top, part, 'conge');
+    const fillet = (edges: typeof refs) => ({ id: 'conge', type: 'fillet' as const, params: { edges } });
+    const long = mesh.edges.findIndex((e) => e.faces.includes(top) && Math.abs(e.length - 60) < 1e-6);
+    expect(edgePickHint(mesh, { kind: 'edge', index: long }, part, fillet([]))).toEqual({ action: 'add', label: 'Arête · 60 mm', edges: [long] });
+    expect(edgePickHint(mesh, { kind: 'edge', index: long }, part, fillet(refs))).toMatchObject({ action: 'remove', label: 'Retirer l’arête · 60 mm' });
+    expect(edgePickHint(mesh, { kind: 'face', index: top }, part, fillet([]))).toMatchObject({ action: 'add', label: `Face entière : ${refs.length} arêtes` });
+    expect(edgePickHint(mesh, { kind: 'face', index: top }, part, fillet(refs)).action).toBe('remove');
+  });
+
   it('arrondit l’arête supérieure avant : volume exact retiré', () => {
     const { doc: base, ids } = buildPlateDocument();
     const part = findPart(base, ids.partId)!;
