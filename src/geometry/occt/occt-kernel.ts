@@ -30,6 +30,7 @@ import {
   type EdgeCurve,
   type BlendRequest,
   type BlendResult,
+  type EdgeProbe,
   type CurveKind,
   type DistanceResult, type DistanceTarget,
   type EdgeMeshInfo,
@@ -1512,6 +1513,67 @@ export class OcctKernel implements GeometryKernel {
 
   /** Arêtes communes aux faces désignées par une référence d'arête (vide si introuvable). */
   /** Face portant l'étiquette `tag` et bordée par l'arête `edge`. */
+  /** Tolérance (mm) pour retrouver une arête par sa position. */
+  private static readonly PROBE_TOLERANCE = 1e-3;
+
+  /** Position d'une arête : début, milieu, fin (paramètres), longueur, et un point de `face`. */
+  private probeOf(scope: Scope, edge: TopoDS_Edge, face: TopoDS_Face | null): EdgeProbe {
+    const oc = this.oc;
+    const curve = scope.track(new oc.BRepAdaptor_Curve(edge));
+    const a = curve.FirstParameter();
+    const b = curve.LastParameter();
+    const points = [a, (a + b) / 2, b].map((u) => {
+      const q = scope.track(curve.Value(u));
+      return { x: q.X(), y: q.Y(), z: q.Z() };
+    });
+    const props = scope.track(new oc.GProp_GProps());
+    oc.BRepGProp.LinearProperties(edge, props, false, false);
+    const probe: EdgeProbe = { points, length: props.Mass() };
+    if (face) {
+      const surface = scope.track(new oc.BRepAdaptor_Surface(face, true));
+      const uv = oc.BRepTools.UVBounds(face, 0, 0, 0, 0);
+      const q = scope.track(surface.Value((uv.UMin + uv.UMax) / 2, (uv.VMin + uv.VMax) / 2));
+      probe.face = { x: q.X(), y: q.Y(), z: q.Z() };
+    }
+    return probe;
+  }
+
+  private distanceTo(scope: Scope, point: Vec3, shape: TopoDS_Shape): number {
+    const vertex = scope.track(scope.track(new this.oc.BRepBuilderAPI_MakeVertex(this.pnt(scope, point))).Vertex());
+    const d = scope.track(new this.oc.BRepExtrema_DistShapeShape(vertex, shape));
+    return d.IsDone() && d.NbSolution() > 0 ? d.Value() : Infinity;
+  }
+
+  /** Arête de `shape` qui passe par tous les points de la sonde et a sa longueur (null : aucune). */
+  private edgeAtProbe(scope: Scope, shape: OcctShape, probe: EdgeProbe): TopoDS_Edge | null {
+    const oc = this.oc;
+    const tol = OcctKernel.PROBE_TOLERANCE;
+    for (const edge of this.uniqueEdges(shape.shape)) {
+      scope.track(edge);
+      const box = scope.track(new oc.Bnd_Box());
+      oc.BRepBndLib.Add(edge, box, false);
+      box.Enlarge(tol);
+      if (probe.points.some((p) => box.IsOut(this.pnt(scope, p)))) continue;
+      const props = scope.track(new oc.GProp_GProps());
+      oc.BRepGProp.LinearProperties(edge, props, false, false);
+      if (Math.abs(props.Mass() - probe.length) > Math.max(tol, probe.length * 1e-4)) continue;
+      if (probe.points.every((p) => this.distanceTo(scope, p, edge) < tol)) return edge;
+    }
+    return null;
+  }
+
+  /** Face de `shape` bordée par `edge` la plus proche de `point`. */
+  private nearestFaceAlong(scope: Scope, shape: OcctShape, edge: TopoDS_Edge, point: Vec3): TopoDS_Face | null {
+    let best: { face: TopoDS_Face; d: number } | null = null;
+    for (const f of shape.faces) {
+      const borders = this.explore(f.face, 'edge').map((e) => scope.track(e));
+      if (!borders.some((e) => e.IsSame(edge))) continue;
+      const d = this.distanceTo(scope, point, f.face);
+      if (!best || d < best.d) best = { face: scope.track(this.oc.TopoDS.Face(f.face)), d };
+    }
+    return best?.face ?? null;
+  }
+
   private faceAlong(scope: Scope, shape: OcctShape, tag: FaceRef, edge: TopoDS_Edge): TopoDS_Face | null {
     for (const f of shape.faces) {
       if (!f.tags.some((t) => sameFaceTag(t, tag))) continue;
@@ -1636,27 +1698,47 @@ export class OcctKernel implements GeometryKernel {
     try {
       return withScope((scope) => {
         const resolved = request.edges.map((ref) => this.edgesForRef(scope, base, ref));
-        const missing = resolved.flatMap((edges, i) => (edges.length === 0 ? [i] : []));
+        const probes = request.probes ?? [];
+        const located = probes.map((probe) => this.edgeAtProbe(scope, base, probe));
+        const missing = [
+          ...resolved.flatMap((edges, i) => (edges.length === 0 ? [i] : [])),
+          ...(request.skipMissing ? [] : located.flatMap((e, i) => (e ? [] : [request.edges.length + i]))),
+        ];
         if (missing.length > 0) return { status: 'edges-lost', missing };
         const asymmetric = request.kind === 'chamfer' && (request.size2 !== undefined || request.angle !== undefined);
         const mk = scope.track(request.kind === 'fillet' ? new oc.BRepFilletAPI_MakeFillet(base.shape) : new oc.BRepFilletAPI_MakeChamfer(base.shape));
-        const added: TopoDS_Edge[] = [];
+        // Chaque arête avec son rang (étiquette des faces créées) et, en dissymétrique, la face où
+        // se mesure la première longueur.
+        const jobs: { edge: TopoDS_Edge; index: number; face: TopoDS_Face | null }[] = [];
         resolved.forEach((edges, index) => {
           for (const e of edges) {
-            if (added.some((a) => a.IsSame(e))) continue;
-            if (asymmetric) {
-              // Face où se mesure la première longueur : celle de la référence qui borde l'arête.
-              const ref = request.edges[index]!;
-              const face = this.faceAlong(scope, base, ref.faces[request.flip ? 1 : 0], e);
-              if (!face) continue;
-              const chamfer = mk as BRepFilletAPI_MakeChamfer;
-              if (request.angle !== undefined) chamfer.AddDA(request.size, (request.angle * Math.PI) / 180, e, face);
-              else chamfer.Add(request.size, request.size2!, e, face);
-            } else mk.Add(request.size, e);
-            added.push(e);
+            if (jobs.some((j) => j.edge.IsSame(e))) continue;
+            const ref = request.edges[index]!;
+            jobs.push({ edge: e, index, face: asymmetric ? this.faceAlong(scope, base, ref.faces[request.flip ? 1 : 0], e) : null });
           }
         });
-        if (added.length === 0) return { status: 'failed', detail: 'Aucune arête utilisable.' };
+        located.forEach((e, i) => {
+          if (!e || jobs.some((j) => j.edge.IsSame(e))) return;
+          const at = probes[i]!.face;
+          jobs.push({ edge: e, index: request.edges.length + i, face: asymmetric && at ? this.nearestFaceAlong(scope, base, e, at) : null });
+        });
+        const added: TopoDS_Edge[] = [];
+        for (const job of jobs) {
+          if (asymmetric) {
+            if (!job.face) continue;
+            const chamfer = mk as BRepFilletAPI_MakeChamfer;
+            if (request.angle !== undefined) chamfer.AddDA(request.size, (request.angle * Math.PI) / 180, job.edge, job.face);
+            else chamfer.Add(request.size, request.size2!, job.edge, job.face);
+          } else mk.Add(request.size, job.edge);
+          added.push(job.edge);
+        }
+        // Position des arêtes désignées par référence, prise avant l'arrondi (elles disparaissent).
+        const own = jobs.filter((j) => j.index < request.edges.length).map((j) => this.probeOf(scope, j.edge, j.face));
+        if (added.length === 0) {
+          // Aucune des arêtes repérées par position n'existe (exemplaires hors de la pièce).
+          if (resolved.length === 0 && probes.length > 0 && located.every((e) => !e)) return { status: 'edges-lost', missing: probes.map((_p, i) => i) };
+          return { status: 'failed', detail: 'Aucune arête utilisable.' };
+        }
         mk.Build(scope.track(new oc.Message_ProgressRange()));
         if (!mk.IsDone()) return { status: 'failed', detail: 'Construction impossible avec cette valeur.' };
         const result = mk.Shape();
@@ -1675,16 +1757,14 @@ export class OcctKernel implements GeometryKernel {
             }
           }
         }
-        resolved.forEach((edges, index) => {
-          for (const e of edges) {
-            for (const g of this.listToArray(scope.track(mk.Generated(e)))) {
-              scope.track(g);
-              const i = this.indexOfFace(faces, g);
-              if (i >= 0) addTags(faces[i]!.tags, [{ featureId: request.featureId, role: 'blend', index }]);
-            }
+        for (const job of jobs) {
+          for (const g of this.listToArray(scope.track(mk.Generated(job.edge)))) {
+            scope.track(g);
+            const i = this.indexOfFace(faces, g);
+            if (i >= 0) addTags(faces[i]!.tags, [{ featureId: request.featureId, role: 'blend', index: job.index }]);
           }
-        });
-        return { status: 'ok', shape: new OcctShape(result, faces) };
+        }
+        return { status: 'ok', shape: new OcctShape(result, faces), probes: own, found: located.filter(Boolean).length };
       });
     } catch (err) {
       const e = this.toKernelError(request.kind === 'fillet' ? 'congé' : 'chanfrein', err);

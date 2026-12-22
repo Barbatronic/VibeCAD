@@ -30,6 +30,23 @@ test('symétrie : reflet de toute la pièce par rapport à YZ, puis à XY', asyn
   expect(await appState(page, (s) => s.doc.parts[0].features.at(-1).params.plane)).toEqual({ kind: 'plane', plane: 'XY' });
 });
 
+test('symétrie : moitié gardée, côté inversé', async ({ page }) => {
+  await openApp(page);
+  await buildPlateViaUi(page);
+  await expectVolume(page, PLATE);
+  await clickTool(page, 'tool-mirror');
+  const half = page.getByRole('group', { name: 'Moitié reflétée' });
+  // La plaque est du côté X+ du plan YZ : garder X− ne laisse rien.
+  await half.getByRole('button', { name: 'Garder X−' }).click();
+  await expect(page.getByText('Rien de la pièce ne se trouve du côté gardé')).toBeVisible();
+  await page.getByRole('button', { name: 'Inverser le côté' }).click();
+  await expect(half.getByRole('button', { name: 'Garder X+' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Aperçu à jour')).toBeVisible();
+  await page.getByRole('button', { name: 'Valider', exact: true }).click();
+  await expectVolume(page, 2 * PLATE);
+  expect(await appState(page, (s) => s.doc.parts[0].features.at(-1).params.keep)).toBe('normal');
+});
+
 /** Plaque percée de deux trous (Ø 6 en (15, 15), Ø 4 en (8, 8)) et un plan de construction à x = 30. */
 function twoHolesDocument(): string {
   const { doc: base, ids } = buildPlateDocument();

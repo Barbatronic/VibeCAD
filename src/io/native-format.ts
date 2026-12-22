@@ -1255,6 +1255,7 @@ function readFeatureBody(v: Validator, x: unknown, path: string): Feature | null
                     : {}),
                 },
           plane: readPlaneRef(v, p.plane, `${pp}.plane`),
+          ...(p.keep !== undefined && srcKind === 'part' ? { keep: oneOf(v, p, 'keep', pp, ['normal', 'opposite'] as const) } : {}),
         },
       };
     }

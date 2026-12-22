@@ -82,6 +82,9 @@ export function PatternPanel(props: FeaturePanelProps<PatternFeature>) {
             <span>{s.name}</span>
           </label>
         ))}
+        {sources.some((s) => chosen.has(s.id) && (s.type === 'fillet' || s.type === 'chamfer')) ? (
+          <span class="field-help">Un congé ou un chanfrein est refait sur les arêtes correspondantes des exemplaires : cochez aussi, avant lui, l’étape qui crée ces arêtes.</span>
+        ) : null}
       </fieldset>
       <Segmented<PatternFeature['params']['kind']>
         label="Disposition"

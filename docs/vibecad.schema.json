@@ -1648,6 +1648,13 @@
                     }
                   ]
                 },
+                "keep": {
+                  "description": "Toute la pièce seulement : moitié gardée (côté où pointe la normale du plan, ou l'autre), reflétée à la place de l'autre moitié. Absent : la pièce et son reflet sont réunis.",
+                  "enum": [
+                    "normal",
+                    "opposite"
+                  ]
+                },
                 "plane": {
                   "oneOf": [
                     {

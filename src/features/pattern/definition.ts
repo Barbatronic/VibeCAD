@@ -29,9 +29,13 @@ export function validatePatternAngle(angle: number): string | null {
   return null;
 }
 
-/** Dernière étape que la répétition peut copier (la plus récente extrusion, poche ou révolution). */
+/**
+ * Dernière étape que la répétition peut copier : la plus récente extrusion, poche ou révolution
+ * (un congé ou un chanfrein seulement s'il n'y en a pas : il se répète avec l'étape qu'il arrondit).
+ */
 export function defaultPatternSource(part: Part): string {
-  return [...part.features].reverse().find((f) => PATTERN_SOURCE_TYPES.includes(f.type))?.id ?? '';
+  const steps = [...part.features].reverse().filter((f) => PATTERN_SOURCE_TYPES.includes(f.type));
+  return (steps.find((f) => f.type !== 'fillet' && f.type !== 'chamfer') ?? steps[0])?.id ?? '';
 }
 
 /** Esquisse proposée comme chemin : la dernière placée avant la répétition. */

@@ -320,7 +320,10 @@ copie n° k portent `featureId` = la répétition, le rôle (`start`, `end`, `si
 face d'origine et `index` = k (1, 2… ; en grille : i + j × `count`), plus 1000 × n pour la
 n-ième étape de `extraSourceIds` (n = 1, 2…). Erreurs :
 `PATTERN_SOURCE_MISSING`, `PATTERN_AXIS_INVALID`, `EDGE_LOST` ; avertissement
-`PATTERN_COPIES_OUTSIDE` quand des exemplaires d'une poche tombent hors de la pièce.
+`PATTERN_COPIES_OUTSIDE` quand des exemplaires d'une poche tombent hors de la pièce (ou, pour un
+congé ou un chanfrein répété, n'y trouvent pas leur arête). Une étape répétée peut être un congé ou
+un chanfrein : il est refait sur les arêtes des exemplaires, retrouvées par leur position (faces
+`featureId` = la répétition, `role` = `blend`).
 
 ### Épaissir (`"type": "thicken"`)
 
@@ -428,8 +431,14 @@ reproduit). `plane` : `{ "kind": "plane", "plane": "XY" | "XZ" | "YZ" }` (plan d
 dépouille, ajoutée le 13 octobre 2026). Faces du reflet : symétrie d'une
 étape, comme une copie de répétition (`index` = 1) ; symétrie de la pièce, `featureId` = la
 symétrie, `role` d'origine, `entityId` = « <étape d'origine>/<élément> », `index` d'origine.
-Erreur `MIRROR_PLANE_LOST` si la face n'existe plus ; avertissement `MIRROR_NOTHING_ADDED` si le
-reflet se superpose à la pièce.
+`keep` (facultatif, toute la pièce seulement) : `"normal"` ou `"opposite"`, la pièce est coupée
+par le plan, la moitié du côté où pointe la normale du plan (ou de l'autre côté) est gardée et
+reflétée à la place de l'autre moitié ; absent, la pièce et son reflet sont réunis. Une étape
+reflétée peut être un congé ou un chanfrein : il est refait sur les arêtes reflétées (faces
+`featureId` = la symétrie, `role` = `blend`). Erreurs `MIRROR_PLANE_LOST` si la face n'existe
+plus, `MIRROR_HALF_EMPTY` si rien n'est du côté gardé ; avertissements `MIRROR_NOTHING_ADDED` si
+le reflet se superpose à la pièce, `MIRROR_EDGES_MISSING` si une arête d'un congé reflété n'a pas
+de reflet sur la pièce.
 
 ### Plan de construction (`"type": "plane"`)
 

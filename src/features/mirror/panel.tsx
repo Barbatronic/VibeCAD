@@ -1,12 +1,22 @@
 /** Panneau des paramètres d'une symétrie. */
 import { mirrorSources, PATTERN_SOURCE_TYPES } from '../../domain/document';
-import type { MirrorFeature, PlaneName } from '../../domain/model';
-import { Segmented } from '../../ui/components/controls';
+import type { MirrorFeature, MirrorPlane, PlaneName } from '../../domain/model';
+import { Button, Segmented } from '../../ui/components/controls';
 import { DatumPlaneSelect, datumPlanesBefore, PreviewStatus, withParams } from '../../ui/components/feature-fields';
 import type { FeaturePanelProps } from '../panel-types';
 import { useAppState } from '../../ui/context';
 
 type PlaneChoice = PlaneName | 'face' | 'datum';
+
+/** Nom du côté gardé : selon l'axe pour un plan d'origine (normales +Z, −Y, +X), sinon côté 1 / 2. */
+function sideLabel(plane: MirrorPlane, side: 'normal' | 'opposite'): string {
+  if (plane.kind === 'plane') {
+    const [axis, sign] = plane.plane === 'XY' ? ['Z', 1] : plane.plane === 'XZ' ? ['Y', -1] : ['X', 1];
+    return `Garder ${axis}${(side === 'normal' ? sign : -sign) > 0 ? '+' : '−'}`;
+  }
+  if (plane.kind === 'face') return side === 'normal' ? 'Garder l’extérieur' : 'Garder le côté matière';
+  return side === 'normal' ? 'Garder le côté 1' : 'Garder le côté 2';
+}
 
 export function MirrorPanel(props: FeaturePanelProps<MirrorFeature>) {
   const { draft, update, setField } = props;
@@ -71,7 +81,7 @@ export function MirrorPanel(props: FeaturePanelProps<MirrorFeature>) {
       {p.source.kind === 'feature' ? (
         <fieldset class="field pattern-sources">
           <legend class="field-label">Étapes à reproduire</legend>
-          {steps.length === 0 ? <span class="field-help">Aucune extrusion, poche ou révolution avant</span> : null}
+          {steps.length === 0 ? <span class="field-help">Aucune extrusion, poche, révolution ni congé avant</span> : null}
           {steps.map((s) => (
             <label key={s.id} class="checkbox-row">
               <input
@@ -84,6 +94,9 @@ export function MirrorPanel(props: FeaturePanelProps<MirrorFeature>) {
               <span>{s.name}</span>
             </label>
           ))}
+          {steps.some((s) => chosen.has(s.id) && (s.type === 'fillet' || s.type === 'chamfer')) ? (
+            <span class="field-help">Un congé ou un chanfrein est refait sur les arêtes reflétées : cochez aussi, avant lui, l’étape qui crée ces arêtes.</span>
+          ) : null}
         </fieldset>
       ) : null}
       <Segmented<PlaneChoice>
@@ -109,6 +122,30 @@ export function MirrorPanel(props: FeaturePanelProps<MirrorFeature>) {
         <span class="field-help">Sélectionnez une face plane</span>
       ) : p.plane.kind === 'face' ? (
         <span class="field-help">Face choisie</span>
+      ) : null}
+      {p.source.kind === 'part' ? (
+        <>
+          <Segmented<'both' | 'normal' | 'opposite'>
+            label="Moitié reflétée"
+            value={p.keep ?? 'both'}
+            options={[
+              { value: 'both', label: 'Toute la pièce', title: 'La pièce entière et son reflet sont réunis' },
+              { value: 'normal', label: sideLabel(p.plane, 'normal'), title: 'La pièce est coupée par le plan : cette moitié est gardée et reflétée à la place de l’autre' },
+              { value: 'opposite', label: sideLabel(p.plane, 'opposite'), title: 'La pièce est coupée par le plan : cette moitié est gardée et reflétée à la place de l’autre' },
+            ]}
+            onChange={(v) =>
+              update((x) => {
+                const { keep: _old, ...rest } = x.params;
+                return { ...x, params: v === 'both' ? rest : { ...rest, keep: v } };
+              })
+            }
+          />
+          {p.keep ? (
+            <Button small icon="swap" onClick={() => update((x) => withParams(x, { keep: x.params.keep === 'normal' ? 'opposite' : 'normal' }))}>
+              Inverser le côté
+            </Button>
+          ) : null}
+        </>
       ) : null}
       <PreviewStatus status={props.status} kind="modify" />
     </>

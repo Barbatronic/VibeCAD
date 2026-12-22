@@ -54,6 +54,8 @@ export type FeatureIssueCode =
   | 'LOFT_PROFILE'
   | 'COMMON_EMPTY'
   | 'MIRROR_NOTHING_ADDED'
+  | 'MIRROR_EDGES_MISSING'
+  | 'MIRROR_HALF_EMPTY'
   | 'MOVE_WITHOUT_SOLID'
   | 'MOVE_NOTHING'
   | 'HOLE_WITHOUT_SOLID'
@@ -133,7 +135,7 @@ export const ISSUE_MESSAGES: Record<FeatureIssueCode, string> = {
   PATTERN_SOURCE_MISSING:
     'L’étape à répéter n’a pas de volume à copier : elle a échoué, a été supprimée ou se trouve après la répétition. Choisissez une extrusion, une poche ou une révolution placée avant.',
   PATTERN_AXIS_INVALID: 'Cette arête ne donne pas de direction : choisissez une arête droite ou le bord d’un trou, ou un axe X, Y ou Z.',
-  PATTERN_COPIES_OUTSIDE: 'Certains exemplaires tombent en dehors de la pièce et ne retirent rien : réduisez l’espacement ou le nombre.',
+  PATTERN_COPIES_OUTSIDE: 'Certains exemplaires tombent en dehors de la pièce ou n’y trouvent pas leur arête : réduisez l’espacement ou le nombre.',
   SHELL_FACE_LOST: 'Une des faces à ouvrir n’existe plus (une étape précédente a changé la pièce) : retirez-la ou cliquez-en une autre.',
   COMMON_EMPTY: 'La pièce et ce volume n’ont aucune matière en commun : avec « Garder », rien ne resterait. Déplacez le volume ou choisissez « Ajouter ».',
   LOFT_PROFILE: 'Chaque esquisse d’un lissage doit avoir un seul contour fermé, sans trou, sur un plan différent des autres.',
@@ -164,6 +166,8 @@ export const ISSUE_MESSAGES: Record<FeatureIssueCode, string> = {
   SERVO_NOT_ROUND: 'Le bord choisi n’est pas rond : cliquez le bord circulaire d’un bossage ou d’un trou.',
   SERVO_REMOVES_NOTHING: 'La cannelure ne touche pas la pièce : vérifiez l’emplacement et le sens (« Côté opposé »).',
   MIRROR_NOTHING_ADDED: 'La copie symétrique se superpose à la pièce : rien n’a changé. Choisissez un autre plan (par exemple une face du bord).',
+  MIRROR_EDGES_MISSING: 'Certaines arêtes du congé ou du chanfrein n’ont pas de reflet sur la pièce : elles ne sont pas reproduites. Reflétez aussi l’étape qui crée ces arêtes, avant le congé.',
+  MIRROR_HALF_EMPTY: 'Rien de la pièce ne se trouve du côté gardé : inversez le côté.',
   REFERENCE_LOST:
     'Une arête reprise de la pièce n’existe plus : elle garde sa dernière position. Supprimez-la de l’esquisse ou reprenez une autre arête.',
   BLEND_FAILED: 'Cette valeur est trop grande pour les arêtes choisies : essayez une valeur plus petite.',

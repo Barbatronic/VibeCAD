@@ -129,6 +129,8 @@ le projet avec son historique (esquisses cotées, étapes Part Design, paramètr
   grille (deux directions) ou en cercle, le long d'un axe X / Y / Z ou d'une arête cliquée (bord
   droit, ou bord d'un trou pour tourner autour de son axe), avec aperçu. Plusieurs étapes peuvent
   être répétées ensemble (un plot et son trou) : on les coche dans la liste des étapes à répéter.
+  Un **congé ou un chanfrein** se répète aussi : il est refait sur les arêtes correspondantes de
+  chaque exemplaire (cocher aussi, avant lui, l'étape qui crée ces arêtes).
 - **Plans de construction** (menu « Répétition ▾ », niveau Intermédiaire) : un plan décalé d'un plan
   d'origine, d'une face ou d'un autre plan, éventuellement incliné autour d'un axe X, Y, Z ou d'une
   arête cliquée (comme une porte sur ses gonds). Il est montré dans la vue 3D et sert de support
@@ -136,8 +138,10 @@ le projet avec son historique (esquisses cotées, étapes Part Design, paramètr
   plan neutre d'une dépouille. **Axes de construction** (même menu) : une droite parallèle à X, Y
   ou Z passant par un point, ou reprise d'une arête (l'axe d'un trou), autour de laquelle faire
   une répétition en cercle ou incliner un plan.
-- **Symétrie** : ajouter le reflet de toute la pièce, ou d'une seule étape (un trou, un plot…),
-  par rapport au plan XY, XZ, YZ, à une face plane cliquée ou à un plan de construction.
+- **Symétrie** : ajouter le reflet de toute la pièce, ou d'une seule étape (un trou, un plot, un
+  congé, un chanfrein…), par rapport au plan XY, XZ, YZ, à une face plane cliquée ou à un plan de
+  construction. Pour toute la pièce, « Moitié reflétée » coupe la pièce par le plan et ne garde
+  qu'un côté, reflété à la place de l'autre (« Inverser le côté » pour prendre l'autre moitié).
 - **Déplacer** (niveau Intermédiaire) : décaler toute la pièce et/ou la faire pivoter autour d'un
   axe X, Y ou Z passant par un point choisi (le centre de la pièce par défaut), au clavier ou avec
   le **manipulateur** de la vue (flèches et anneaux), ou en ajouter une copie déplacée ; les faces gardent

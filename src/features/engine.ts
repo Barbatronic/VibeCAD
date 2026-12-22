@@ -19,7 +19,7 @@ import { issue, okStatus, type FeatureStatus } from '../domain/status';
 import { KernelError, type GeometryKernel, type KernelShape, type MeshData, type MeshOptions, type SerializedShape, type ShapeAnalysis } from '../geometry/kernel';
 import type { Frame3D } from '../math/frame';
 import type { Vec3 } from '../math/vec';
-import type { EvaluatedSketch, EvaluationContext, FeatureOutcome, ResourceProvider, SketchEvaluation } from './evaluation';
+import type { BlendRecord, EvaluatedSketch, EvaluationContext, FeatureOutcome, ResourceProvider, SketchEvaluation } from './evaluation';
 import { evaluatorOf } from './evaluators';
 import { definitionOf } from './registry';
 
@@ -100,6 +100,7 @@ interface WalkState {
   datums: ReadonlyMap<Id, Frame3D>;
   axes: ReadonlyMap<Id, { point: Vec3; dir: Vec3 }>;
   tools: ReadonlyMap<Id, { shape: KernelShape; mode: 'add' | 'cut' }>;
+  blends: ReadonlyMap<Id, BlendRecord>;
   sheet: SheetState | null;
   /** Formes finales des pièces déjà calculées (références entre pièces). */
   finals: ReadonlyMap<Id, { shape: KernelShape; key: string }>;
@@ -323,6 +324,7 @@ export class RecomputeEngine {
     const axes: { featureId: Id; point: Vec3; dir: Vec3 }[] = [];
     const tools = new Map<Id, KernelShape>();
     const toolModes = new Map<Id, { shape: KernelShape; mode: 'add' | 'cut' }>();
+    const blends = new Map<Id, BlendRecord>();
     const stepKeys = new Map<Id, string>();
     const stepMs = new Map<Id, number>();
     let sheet: SheetState | null = null;
@@ -342,7 +344,7 @@ export class RecomputeEngine {
       }
       if (!record) {
         const t0 = performance.now();
-        record = this.computeStep(feature, key, { ...state, sketches: sketchMap, datums: datumMap, axes: axisMap, tools: toolModes, sheet, finals });
+        record = this.computeStep(feature, key, { ...state, sketches: sketchMap, datums: datumMap, axes: axisMap, tools: toolModes, blends, sheet, finals });
         stepMs.set(feature.id, performance.now() - t0);
         this.records.set(key, record);
       }
@@ -369,6 +371,7 @@ export class RecomputeEngine {
       if (outcome.tool && outcome.toolMode && outcome.status.state !== 'error' && outcome.status.state !== 'blocked') {
         toolModes.set(feature.id, { shape: outcome.tool, mode: outcome.toolMode });
       }
+      if (outcome.blend && outcome.status.state !== 'error' && outcome.status.state !== 'blocked') blends.set(feature.id, outcome.blend);
       if (outcome.imageFrame) images.push({ featureId: feature.id, frame: outcome.imageFrame });
       if (outcome.mark && outcome.status.state !== 'error' && outcome.status.state !== 'blocked') marks.push({ featureId: feature.id, shape: outcome.mark });
       // Tôle après l'étape (voir `sheetAfter`).
@@ -425,6 +428,7 @@ export class RecomputeEngine {
       datums: state.datums,
       axes: state.axes,
       tools: state.tools,
+      blends: state.blends,
       sheet: state.sheet,
       externalShape: (partId, matrix) => {
         const shape = state.finals.get(partId)?.shape ?? null;

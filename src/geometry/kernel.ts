@@ -201,6 +201,23 @@ export interface BlendRequest {
   size2?: number;
   angle?: number;
   flip?: boolean;
+  /**
+   * Arêtes désignées par leur position (copies d'un congé ou d'un chanfrein par une répétition ou
+   * une symétrie), en plus de `edges`. Leurs faces de congé portent le rang `edges.length + i`.
+   */
+  probes?: EdgeProbe[];
+  /** Vrai : une arête de `probes` introuvable est ignorée (exemplaire tombé hors de la pièce). */
+  skipMissing?: boolean;
+}
+
+/**
+ * Arête repérée par sa position : points le long d'elle (début, milieu, fin) et longueur ; pour un
+ * chanfrein dissymétrique, `face` : un point de la face où se mesure la première longueur.
+ */
+export interface EdgeProbe {
+  points: Vec3[];
+  length: number;
+  face?: Vec3;
 }
 
 /** Coque : la pièce est vidée en gardant une paroi d'épaisseur `thickness` ; les faces `open` sont retirées. */
@@ -236,7 +253,11 @@ export type DraftResult = { status: 'ok'; shape: KernelShape } | { status: 'face
 export type ShellResult = { status: 'ok'; shape: KernelShape } | { status: 'faces-lost'; missing: number[] } | { status: 'failed'; detail: string };
 
 export type BlendResult =
-  | { status: 'ok'; shape: KernelShape }
+  /**
+   * `probes` : position des arêtes désignées par `edges` (avant l'arrondi), pour les reproduire
+   * ailleurs ; `found` : nombre d'arêtes de `probes` retrouvées.
+   */
+  | { status: 'ok'; shape: KernelShape; probes: EdgeProbe[]; found: number }
   | { status: 'edges-lost'; missing: number[] }
   | { status: 'failed'; detail: string };
 

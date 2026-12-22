@@ -1142,6 +1142,12 @@ export interface MirrorParams {
    */
   source: { kind: 'part' } | { kind: 'feature'; featureId: Id; extraFeatureIds?: Id[] } | { kind: 'otherPart'; partId: Id };
   plane: MirrorPlane;
+  /**
+   * Toute la pièce seulement : moitié gardée, reflétée de l'autre côté à la place de la moitié
+   * qui s'y trouvait — du côté où pointe la normale du plan (`normal`) ou de l'autre (`opposite`).
+   * Absent : la pièce entière et son reflet sont réunis.
+   */
+  keep?: 'normal' | 'opposite';
 }
 
 /**

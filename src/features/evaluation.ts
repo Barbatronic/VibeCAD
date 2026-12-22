@@ -5,7 +5,7 @@
 import type { SheetState } from './sheet/fold';
 import type { Feature, Id, SketchParams } from '../domain/model';
 import type { FeatureStatus } from '../domain/status';
-import type { GeometryKernel, KernelShape, ShapeAnalysis } from '../geometry/kernel';
+import type { EdgeProbe, GeometryKernel, KernelShape, ShapeAnalysis } from '../geometry/kernel';
 import type { Frame3D } from '../math/frame';
 import type { Vec3 } from '../math/vec';
 import type { ProfileResult } from '../sketch/profiles';
@@ -54,6 +54,8 @@ export interface EvaluationContext {
   axes: ReadonlyMap<Id, { point: Vec3; dir: Vec3 }>;
   /** Corps outils des étapes précédentes (volume ajouté ou retiré), pour la répétition. */
   tools: ReadonlyMap<Id, { shape: KernelShape; mode: 'add' | 'cut' }>;
+  /** Congés et chanfreins des étapes précédentes (arêtes repérées par position), pour la répétition et la symétrie. */
+  blends: ReadonlyMap<Id, BlendRecord>;
   /**
    * Forme finale d'une autre pièce du projet (face d'appui ou arêtes reprises d'une esquisse) :
    * null si elle n'existe pas, n'a pas de volume ou dépend elle-même de cette pièce (boucle).
@@ -64,6 +66,18 @@ export interface EvaluationContext {
   sheet: SheetState | null;
   /** Solides d'une ressource STEP embarquée (lecture mise en cache par le moteur). */
   readStepSolids(resourceId: Id): { solids: KernelShape[] } | { error: 'RESOURCE_MISSING' | 'IMPORT_FAILED'; detail?: string };
+}
+
+/**
+ * Congé ou chanfrein appliqué : réglages pour le noyau et position de ses arêtes, à déplacer pour
+ * le reproduire sur les exemplaires d'une répétition ou d'une symétrie.
+ */
+export interface BlendRecord {
+  kind: 'fillet' | 'chamfer';
+  size: number;
+  size2?: number;
+  angle?: number;
+  probes: EdgeProbe[];
 }
 
 export interface FeatureOutcome {
@@ -84,6 +98,8 @@ export interface FeatureOutcome {
   mark?: KernelShape;
   /** Autres formes créées par l'étape et détenues par elle (plat d'un bord plié). */
   owned?: KernelShape[];
+  /** Congé ou chanfrein appliqué (arêtes repérées par position). */
+  blend?: BlendRecord;
   /** Le corps outil a été ajouté (extrusion, révolution) ou retiré (poche) du solide. */
   toolMode?: 'add' | 'cut';
   sketch?: SketchEvaluation;

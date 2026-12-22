@@ -6,7 +6,7 @@ import type { ChamferFeature, ChamferParams, EdgeRef, FilletFeature, Id } from '
 import { issue, okStatus } from '../domain/status';
 import { formatLength } from '../domain/units';
 import type { ParamIssue } from './definition';
-import type { EvaluationContext, FeatureOutcome } from './evaluation';
+import type { BlendRecord, EvaluationContext, FeatureOutcome } from './evaluation';
 import { validateDistance } from './extrude/definition';
 
 export function edgeDependencies(edges: readonly EdgeRef[]): Id[] {
@@ -81,5 +81,12 @@ export function evaluateBlend(feature: FilletFeature | ChamferFeature, ctx: Eval
     ctx.kernel.dispose(result.shape);
     return { status: issue(feature.id, 'error', 'BLEND_FAILED', { detail: 'Le solide obtenu n’est pas valide.' }) };
   }
-  return { status: okStatus(feature.id), shape: result.shape, analysis };
+  const blend: BlendRecord = {
+    kind,
+    size,
+    ...('size2' in asym && asym.size2 !== undefined ? { size2: asym.size2 } : {}),
+    ...('angle' in asym && asym.angle !== undefined ? { angle: asym.angle } : {}),
+    probes: result.probes,
+  };
+  return { status: okStatus(feature.id), shape: result.shape, analysis, blend };
 }

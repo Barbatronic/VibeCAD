@@ -406,7 +406,7 @@ export function makeRevolveFeature(doc: CadDocument, part: Part, sketchId: Id, a
 }
 
 /** Étapes qu'une répétition peut copier : celles qui ajoutent ou retirent un volume dessiné. */
-export const PATTERN_SOURCE_TYPES: readonly FeatureType[] = ['extrude', 'pocket', 'revolve', 'primitive', 'loft', 'sweep'];
+export const PATTERN_SOURCE_TYPES: readonly FeatureType[] = ['extrude', 'pocket', 'revolve', 'primitive', 'loft', 'sweep', 'fillet', 'chamfer'];
 
 /** Étapes répétées par une répétition : la première, puis les autres. */
 export function patternSources(params: PatternParams): Id[] {
