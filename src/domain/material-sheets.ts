@@ -135,7 +135,8 @@ export function assignSheet(doc: CadDocument, partId: Id, sheet: MaterialSheet |
     parts: doc.parts.map((p) => {
       if (p.id !== partId) return p;
       if (!sheet) {
-        const { make: _make, ...rest } = p;
+        // La matière de calcul venait de la fiche : sans elle, la pièce revient au défaut.
+        const { make: _make, material: _material, ...rest } = p;
         return rest;
       }
       return { ...p, make: sheet.id, material: sheet.base };
