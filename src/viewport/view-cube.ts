@@ -7,12 +7,16 @@
  * Cube 2 × 2 × 2 aux arêtes chanfreinées : chaque facette est un morceau cliquable (6 faces,
  * 12 arêtes, 8 coins) et porte sa direction (i, j, k) ∈ {−1, 0, 1}³. L'éclairage suit la caméra :
  * la face regardée est la plus claire, le relief reste lisible sous tous les angles.
+ *
+ * Le trièdre X, Y, Z est fixé au cube : trois flèches partent du coin Gauche + Face + Dessous et
+ * longent ses arêtes. Il tourne d'un bloc avec le cube, qui cache ce qui passe derrière lui.
  */
 import {
   AmbientLight,
   BufferGeometry,
   CanvasTexture,
   Color,
+  ConeGeometry,
   CylinderGeometry,
   DirectionalLight,
   Float32BufferAttribute,
@@ -27,6 +31,7 @@ import {
   PlaneGeometry,
   Raycaster,
   Scene,
+  SphereGeometry,
   Sprite,
   SpriteMaterial,
   SRGBColorSpace,
@@ -48,9 +53,12 @@ const FACE_NAMES: Record<string, string> = {
 };
 
 const AXES = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
-/** Longueur dessinée d'un axe, depuis le bord du cube, et écart entre l'axe et l'arête qu'il longe. */
-const AXIS_LENGTH = 2.3;
-const AXIS_GAP = 1.16;
+/** Trièdre : longueur d'une flèche (pointe comprise), de sa pointe, et distance de la lettre à l'origine. */
+const ARROW_LENGTH = 2.55;
+const ARROW_HEAD = 0.34;
+const LETTER_AT = 2.8;
+/** Origine du trièdre : le coin du cube, juste devant les chanfreins. */
+const ORIGIN = new Vector3(-1, -1, -1);
 
 export interface ViewCubePiece {
   dir: [number, number, number];
@@ -95,9 +103,9 @@ export function viewUp(dir: [number, number, number]): Vector3 {
 
 export class ViewCube {
   readonly scene = new Scene();
-  readonly camera = new OrthographicCamera(-2.3, 2.3, 2.3, -2.3, 0.1, 20);
+  readonly camera = new OrthographicCamera(-2.6, 2.6, 2.6, -2.6, 0.1, 20);
   readonly pieces: ViewCubePiece[] = [];
-  private readonly axes: { dir: Vector3; rod: Mesh; letter: Sprite }[] = [];
+  private readonly letters: { dir: Vector3; sprite: Sprite }[] = [];
   private readonly light = new DirectionalLight('#ffffff', 1.5);
   private hovered: ViewCubePiece | null = null;
   private readonly raycaster = new Raycaster();
@@ -134,15 +142,28 @@ export class ViewCube {
       label.renderOrder = 1;
       this.scene.add(label);
     }
-    // Axes X, Y, Z : chacun longe une arête du cube, choisie selon la vue (voir `placeAxes`).
+    // Trièdre : une flèche et une lettre par axe, une petite boule neutre à l'origine.
+    const origin = new Mesh(new SphereGeometry(0.11, 20, 14), new MeshLambertMaterial());
+    origin.position.copy(ORIGIN);
+    origin.userData.origin = true;
+    this.scene.add(origin);
+    const shaft = new CylinderGeometry(0.045, 0.045, ARROW_LENGTH - ARROW_HEAD, 16).translate(0, (ARROW_LENGTH - ARROW_HEAD) / 2, 0);
+    const head = new ConeGeometry(0.13, ARROW_HEAD, 20).translate(0, ARROW_LENGTH - ARROW_HEAD / 2, 0);
     (['x', 'y', 'z'] as const).forEach((axis) => {
-      const rod = new Mesh(new CylinderGeometry(0.035, 0.035, AXIS_LENGTH, 12), new MeshBasicMaterial());
-      rod.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), AXES[axis]);
-      const letter = new Sprite(new SpriteMaterial());
-      letter.scale.set(0.5, 0.5, 1);
-      rod.userData.axis = letter.userData.axis = axis;
-      this.scene.add(rod, letter);
-      this.axes.push({ dir: AXES[axis], rod, letter });
+      const material = new MeshLambertMaterial();
+      for (const geometry of [shaft, head]) {
+        const part = new Mesh(geometry, material);
+        part.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), AXES[axis]);
+        part.position.copy(ORIGIN);
+        part.userData.axis = axis;
+        this.scene.add(part);
+      }
+      const letter = new Sprite(new SpriteMaterial({ depthWrite: false }));
+      letter.scale.set(0.62, 0.62, 1);
+      letter.position.copy(ORIGIN).addScaledVector(AXES[axis], LETTER_AT);
+      letter.userData.axis = axis;
+      this.scene.add(letter);
+      this.letters.push({ dir: AXES[axis], sprite: letter });
     });
     this.setPalette(palette);
   }
@@ -168,11 +189,12 @@ export class ViewCube {
         m.map = labelTexture(o.userData.name as string, ink);
         m.needsUpdate = true;
       }
+      if (o.userData.origin) ((o as Mesh).material as MeshLambertMaterial).color.set(dark ? '#aeb9c8' : '#6b7685');
       const axis = o.userData.axis as 'x' | 'y' | 'z' | undefined;
-      if (axis && o instanceof Mesh) (o.material as MeshBasicMaterial).color.set(axisColor[axis]);
+      if (axis && o instanceof Mesh) (o.material as MeshLambertMaterial).color.set(axisColor[axis]);
       if (axis && o instanceof Sprite) {
         o.material.map?.dispose();
-        o.material.map = letterTexture(axis.toUpperCase(), axisColor[axis], palette.background);
+        o.material.map = letterTexture(axis.toUpperCase(), axisColor[axis]);
         o.material.needsUpdate = true;
       }
     }
@@ -186,34 +208,9 @@ export class ViewCube {
     this.camera.updateMatrixWorld();
     // Lumière au-dessus de l'épaule gauche de l'observateur.
     this.light.position.set(-2.2, 3, 5).applyQuaternion(this.camera.quaternion);
-    this.placeAxes();
-  }
-
-  /**
-   * Chaque axe longe l'arête du contour la plus basse à l'écran (la plus à gauche pour un axe
-   * vertical) : il reste à côté du cube et ne barre aucune face. Vu en bout, il est caché.
-   */
-  private placeAxes(): void {
+    // Axe vu en bout : sa lettre tomberait sur l'origine, illisible.
     const view = this.camera.position.clone().normalize();
-    const right = new Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
-    const up = new Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
-    for (const { dir, rod, letter } of this.axes) {
-      rod.visible = letter.visible = Math.abs(dir.dot(view)) < 0.97;
-      if (!rod.visible) continue;
-      const vertical = Math.abs(dir.dot(up)) > Math.abs(dir.dot(right));
-      const [s, t] = [new Vector3(dir.y, dir.z, dir.x), new Vector3(dir.z, dir.x, dir.y)];
-      let side = new Vector3();
-      let best = Infinity;
-      for (const a of [-1, 1])
-        for (const b of [-1, 1]) {
-          const at = s.clone().multiplyScalar(a * AXIS_GAP).addScaledVector(t, b * AXIS_GAP);
-          const [x, y] = [at.dot(right), at.dot(up)];
-          const score = vertical ? x + 0.05 * y : y + 0.05 * x;
-          if (score < best - 1e-6) [best, side] = [score, at];
-        }
-      rod.position.copy(side).addScaledVector(dir, AXIS_LENGTH / 2 - 1);
-      letter.position.copy(side).addScaledVector(dir, AXIS_LENGTH - 1 + 0.26);
-    }
+    for (const { dir, sprite } of this.letters) sprite.visible = Math.abs(dir.dot(view)) < 0.97;
   }
 
   /** Morceau sous un point du cube (coordonnées normalisées −1 → 1 dans son carré). */
@@ -263,18 +260,14 @@ function labelTexture(text: string, color: string): CanvasTexture {
   return texture;
 }
 
-/** Lettre d'axe : la couleur de l'axe, cernée pour rester lisible sur la grille et sur le modèle. */
-function letterTexture(letter: string, color: string, halo: string): CanvasTexture {
+/** Lettre d'axe, de la couleur de l'axe. */
+function letterTexture(letter: string, color: string): CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
   ctx.font = '700 84px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 14;
-  ctx.strokeStyle = halo;
-  ctx.strokeText(letter, 64, 68);
   ctx.fillStyle = color;
   ctx.fillText(letter, 64, 68);
   const texture = new CanvasTexture(canvas);

@@ -248,8 +248,8 @@ const EDGE_HIDDEN_PENALTY_PX = 8;
 /** Contour sombre des surlignages d'arête : lisible sur une pièce claire comme sur une pièce foncée. */
 const EDGE_CASING = '#10161f';
 /** Cube de navigation : côté (px) et marge depuis le coin inférieur gauche. */
-const VIEW_CUBE_SIZE = 156;
-const VIEW_CUBE_MARGIN = 8;
+const VIEW_CUBE_SIZE = 176;
+const VIEW_CUBE_MARGIN = 0;
 const CLICK_MOVE_PX = 5;
 /** Déplacement d'un doigt (px) au-delà duquel un appui devient un glisser. */
 const TOUCH_DRAG_PX = 8;
