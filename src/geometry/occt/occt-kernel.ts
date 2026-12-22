@@ -7,6 +7,7 @@
  * compris après la simplification des faces coplanaires (`SimplifyResult`).
  */
 import type {
+  Bnd_Box,
   BRepAlgoAPI_BooleanOperation,
   BRepFilletAPI_MakeChamfer,
   NCollection_List_TopoDS_Shape,
@@ -1297,6 +1298,92 @@ export class OcctKernel implements GeometryKernel {
     });
   }
 
+  /**
+   * Boîte englobante exacte (celle de `BRepBndLib.AddOptimal`), sans la calculer sur chaque face :
+   * la boîte exacte d'une face en surface gauche (B-spline) coûte plusieurs millisecondes, celle
+   * qui ne fait que contenir ses pôles presque rien. Sur chacun des six côtés, les faces sont
+   * prises par boîte large décroissante ; on s'arrête dès qu'une boîte large ne dépasse plus le
+   * meilleur bord exact trouvé : aucune face restante ne peut le repousser. Seules les faces
+   * proches des bords de la pièce sont ainsi calculées exactement.
+   */
+  private exactBounds(scope: Scope, shape: TopoDS_Shape): { min: Vec3; max: Vec3 } | null {
+    const oc = this.oc;
+    const types = oc.TopAbs_ShapeEnum;
+    const corners = (box: Bnd_Box): number[] | null =>
+      box.IsVoid() ? null : [box.GetXMin(), box.GetYMin(), box.GetZMin(), box.GetXMax(), box.GetYMax(), box.GetZMax()];
+    const faces = this.explore(shape, 'face').map((face) => scope.track(face));
+    const exact = new Map<number, number[] | null>();
+    const exactOf = (i: number): number[] | null => {
+      if (!exact.has(i)) {
+        const box = scope.track(new oc.Bnd_Box());
+        oc.BRepBndLib.AddOptimal(faces[i]!, box, false, false);
+        exact.set(i, corners(box));
+      }
+      return exact.get(i)!;
+    };
+    // Boîte large d'une face B-spline : pôles du morceau de surface que la face occupe (la surface
+    // est contenue dans l'enveloppe de ses pôles). Les autres faces (plans, cônes…) : boîte exacte,
+    // bon marché. `BRepBndLib.Add` ne convient pas : il prend la surface entière, pas la face.
+    const loose = faces.map((face, i) => {
+      const f = scope.track(oc.TopoDS.Face(face));
+      const adaptor = scope.track(new oc.BRepAdaptor_Surface(f, true));
+      if (adaptor.GetType() !== oc.GeomAbs_SurfaceType.GeomAbs_BSplineSurface) return exactOf(i);
+      try {
+        const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+        const u0 = adaptor.FirstUParameter(), u1 = adaptor.LastUParameter();
+        const v0 = adaptor.FirstVParameter(), v1 = adaptor.LastVParameter();
+        const uv = oc.BRepTools.UVBounds(f, 0, 0, 0, 0);
+        const ua = clamp(uv.UMin, u0, u1), ub = clamp(uv.UMax, u0, u1);
+        const va = clamp(uv.VMin, v0, v1), vb = clamp(uv.VMax, v0, v1);
+        const whole = scope.track(adaptor.BSpline());
+        const piece = ub - ua > 1e-9 && vb - va > 1e-9 ? scope.track(oc.GeomConvert.SplitBSplineSurface(whole, ua, ub, va, vb, 1e-9, true, true)) : whole;
+        const c = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+        for (let a = 1; a <= piece.NbUPoles(); a++)
+          for (let b = 1; b <= piece.NbVPoles(); b++) {
+            const q = piece.Pole(a, b);
+            const xyz = [q.X(), q.Y(), q.Z()];
+            q.delete();
+            for (let k = 0; k < 3; k++) {
+              c[k] = Math.min(c[k]!, xyz[k]!);
+              c[k + 3] = Math.max(c[k + 3]!, xyz[k]!);
+            }
+          }
+        return c.every((v) => Number.isFinite(v)) ? c : exactOf(i);
+      } catch {
+        return exactOf(i);
+      }
+    });
+    // Côté k : 0-2 minimums x, y, z, 3-5 maximums ; comparés en « plus loin = plus grand ».
+    const far = (c: number[], k: number) => (k < 3 ? -c[k]! : c[k]!);
+    const bound: number[] = [];
+    const order = faces.map((_f, i) => i).filter((i) => loose[i]);
+    for (let k = 0; k < 6; k++) {
+      order.sort((a, b) => far(loose[b]!, k) - far(loose[a]!, k));
+      let best = -Infinity;
+      for (const i of order) {
+        if (far(loose[i]!, k) + 1e-6 <= best) break;
+        const c = exactOf(i);
+        if (c) best = Math.max(best, far(c, k));
+      }
+      bound.push(k < 3 ? -best : best);
+    }
+    // Arêtes et sommets hors de toute face (filaires) : rares, ajoutés tels quels.
+    const extra = scope.track(new oc.Bnd_Box());
+    for (const [kind, avoid] of [
+      [types.TopAbs_EDGE, types.TopAbs_FACE],
+      [types.TopAbs_VERTEX, types.TopAbs_EDGE],
+    ] as const) {
+      const ex = scope.track(new oc.TopExp_Explorer(shape, kind, avoid));
+      for (; ex.More(); ex.Next()) oc.BRepBndLib.AddOptimal(scope.track(ex.Current()), extra, false, false);
+    }
+    const free = corners(extra);
+    const found = bound.every((v) => Number.isFinite(v));
+    if (!found && !free) return null;
+    const merged = found ? bound : free!;
+    if (found && free) for (let k = 0; k < 6; k++) merged[k] = k < 3 ? Math.min(merged[k]!, free[k]!) : Math.max(merged[k]!, free[k]!);
+    return { min: { x: merged[0]!, y: merged[1]!, z: merged[2]! }, max: { x: merged[3]!, y: merged[4]!, z: merged[5]! } };
+  }
+
   analyze(shapeIn: KernelShape): ShapeAnalysis {
     const { shape } = asOcct(shapeIn);
     const oc = this.oc;
@@ -1306,14 +1393,7 @@ export class OcctKernel implements GeometryKernel {
         oc.BRepGProp.VolumeProperties(shape, vp, false, false, false);
         const sp = scope.track(new oc.GProp_GProps());
         oc.BRepGProp.SurfaceProperties(shape, sp, false, false);
-        const box = scope.track(new oc.Bnd_Box());
-        oc.BRepBndLib.AddOptimal(shape, box, false, false);
-        const bbox = box.IsVoid()
-          ? null
-          : {
-              min: { x: box.GetXMin(), y: box.GetYMin(), z: box.GetZMin() },
-              max: { x: box.GetXMax(), y: box.GetYMax(), z: box.GetZMax() },
-            };
+        const bbox = this.exactBounds(scope, shape);
         const solids = this.explore(shape, 'solid');
         for (const s of solids) s.delete();
         const volume = vp.Mass();
