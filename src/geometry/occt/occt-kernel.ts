@@ -8,6 +8,7 @@
  */
 import type {
   Bnd_Box,
+  GProp_GProps,
   BRepAlgoAPI_BooleanOperation,
   BRepFilletAPI_MakeChamfer,
   NCollection_List_TopoDS_Shape,
@@ -65,6 +66,11 @@ import {
 import { Scope, withScope } from './scope';
 
 /** Tolérances successives de la couture d'une couronne (mm). */
+/** Erreur relative visée par l'intégration adaptative des volumes et des aires (`volumeProps`). */
+const GPROP_EPS = 1e-6;
+/** Coût d'une face B-spline en intégration adaptative, en morceaux de surface (voir `adaptiveIsCheaper`). */
+const ADAPTIVE_FACE_COST = 3;
+
 const SEW_TOLERANCES = [1e-4, 1e-3, 1e-2, 3e-2];
 
 const HASH_UPPER = 2147483647;
@@ -299,6 +305,46 @@ export class OcctKernel implements GeometryKernel {
   private checker: { analyzer: { Init(s: TopoDS_Shape, geom?: boolean): void; IsValid(): boolean }; idle: TopoDS_Shape } | null = null;
 
   constructor(private readonly oc: OpenCascadeInstance) {}
+
+  /**
+   * Volume, centre de gravité et inertie. L'intégration habituelle (nombre de points fixe) coûte
+   * en proportion des morceaux (intervalles entre nœuds) de chaque surface B-spline : plus d'une
+   * seconde sur une roue conique spirale (dents à neuf morceaux), où elle se trompe en plus d'un
+   * dixième de mm³. Au-delà de quelques morceaux par face en moyenne, l'intégration adaptative,
+   * à coût à peu près fixe par face, est plus rapide et plus juste (`adaptiveIsCheaper`).
+   */
+  private volumeProps(shape: TopoDS_Shape, props: GProp_GProps): void {
+    if (this.adaptiveIsCheaper(shape)) this.oc.BRepGProp.VolumeProperties(shape, props, GPROP_EPS, false, false);
+    else this.oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
+  }
+
+  /** Aire (et centre) d'une face ou d'une forme, même choix d'intégration que `volumeProps`. */
+  private surfaceProps(shape: TopoDS_Shape, props: GProp_GProps): void {
+    if (this.adaptiveIsCheaper(shape)) this.oc.BRepGProp.SurfaceProperties(shape, props, GPROP_EPS, false);
+    else this.oc.BRepGProp.SurfaceProperties(shape, props, false, false);
+  }
+
+  /**
+   * Intégration adaptative moins chère que l'habituelle ? Celle-ci coûte environ un morceau de
+   * surface B-spline (produit des intervalles entre nœuds en u et en v) par unité, l'adaptative
+   * environ `ADAPTIVE_FACE_COST` unités par face B-spline ; les autres faces coûtent pareil.
+   */
+  private adaptiveIsCheaper(shape: TopoDS_Shape): boolean {
+    const oc = this.oc;
+    let pieces = 0;
+    let faces = 0;
+    withScope((scope) => {
+      for (const face of this.explore(shape, 'face')) {
+        scope.track(face);
+        const adaptor = scope.track(new oc.BRepAdaptor_Surface(scope.track(oc.TopoDS.Face(face)), true));
+        if (adaptor.GetType() !== oc.GeomAbs_SurfaceType.GeomAbs_BSplineSurface) continue;
+        const surface = scope.track(adaptor.BSpline());
+        pieces += Math.max(1, surface.NbUKnots() - 1) * Math.max(1, surface.NbVKnots() - 1);
+        faces++;
+      }
+    });
+    return faces > 0 && pieces > ADAPTIVE_FACE_COST * faces;
+  }
 
   private isValid(shape: TopoDS_Shape): boolean {
     if (!this.checker) {
@@ -995,7 +1041,7 @@ export class OcctKernel implements GeometryKernel {
           }
           const props = (f: TopoDS_Shape) => {
             const p = scope.track(new oc.GProp_GProps());
-            oc.BRepGProp.SurfaceProperties(f, p, false, false);
+            this.surfaceProps(f, p);
             const c = scope.track(p.CentreOfMass());
             return { area: p.Mass(), x: c.X(), y: c.Y(), z: c.Z() };
           };
@@ -1391,9 +1437,7 @@ export class OcctKernel implements GeometryKernel {
     return this.guard('analyse', () =>
       withScope((scope) => {
         const vp = scope.track(new oc.GProp_GProps());
-        oc.BRepGProp.VolumeProperties(shape, vp, false, false, false);
-        const sp = scope.track(new oc.GProp_GProps());
-        oc.BRepGProp.SurfaceProperties(shape, sp, false, false);
+        this.volumeProps(shape, vp);
         const bbox = this.exactBounds(scope, shape);
         const solids = this.explore(shape, 'solid');
         for (const s of solids) s.delete();
@@ -1417,7 +1461,7 @@ export class OcctKernel implements GeometryKernel {
           const yz = about(0, 1, 1) - (yy + zz) / 2;
           inertia = [xx, xy, xz, xy, yy, yz, xz, yz, zz];
         }
-        return { volume, area: sp.Mass(), bbox, solidCount: solids.length, valid: this.isValid(shape), centroid, inertia };
+        return { volume, bbox, solidCount: solids.length, valid: this.isValid(shape), centroid, inertia };
       }),
     );
   }
@@ -1478,7 +1522,7 @@ export class OcctKernel implements GeometryKernel {
     return this.guard('analyse', () =>
       withScope((scope) => {
         const vp = scope.track(new oc.GProp_GProps());
-        oc.BRepGProp.VolumeProperties(shape, vp, false, false, false);
+        this.volumeProps(shape, vp);
         const solids = this.explore(shape, 'solid');
         for (const s of solids) s.delete();
         return { volume: vp.Mass(), solidCount: solids.length };
@@ -1820,7 +1864,7 @@ export class OcctKernel implements GeometryKernel {
   private areaOf(shape: TopoDS_Shape): number {
     return withScope((scope) => {
       const p = scope.track(new this.oc.GProp_GProps());
-      this.oc.BRepGProp.SurfaceProperties(shape, p, false, false);
+      this.surfaceProps(shape, p);
       return p.Mass();
     });
   }
@@ -1941,7 +1985,7 @@ export class OcctKernel implements GeometryKernel {
         });
         // Vers l'extérieur, le moteur rend un solide retourné (volume négatif) : on le remet à l'endroit.
         const vp = scope.track(new oc.GProp_GProps());
-        oc.BRepGProp.VolumeProperties(result, vp, false, false, false);
+        this.volumeProps(result, vp);
         if (vp.Mass() >= 0) return { status: 'ok' as const, shape: new OcctShape(result, faces) };
         scope.track(result);
         const reversed = result.Reversed();
@@ -2057,7 +2101,7 @@ export class OcctKernel implements GeometryKernel {
           meshIndexOfFace.set(tf, faces.length);
           const info = this.surfaceInfo(scope, tf.face);
           const props = scope.track(new oc.GProp_GProps());
-          oc.BRepGProp.SurfaceProperties(tf.face, props, false, false);
+          this.surfaceProps(tf.face, props);
           faces.push({ start, count, tags: tf.tags.map((t) => ({ ...t })), area: props.Mass(), ...info });
         }
 

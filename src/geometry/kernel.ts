@@ -107,7 +107,6 @@ export interface BoundingBox {
 
 export interface ShapeAnalysis {
   volume: number;
-  area: number;
   bbox: BoundingBox | null;
   solidCount: number;
   /** Résultat de la vérification topologique et géométrique (BRepCheck). */

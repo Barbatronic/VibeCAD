@@ -69,7 +69,7 @@ export interface PartEvaluation {
  * Révision du calcul : à augmenter dès qu'un évaluateur change la forme produite, pour que le
  * cache des formes (enregistré dans le navigateur) ne resserve pas d'anciens résultats.
  */
-export const ENGINE_REVISION = 2;
+export const ENGINE_REVISION = 3;
 
 /**
  * Instantané d'une pièce pour le cache des formes : le résultat de tout son historique (forme
