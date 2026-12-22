@@ -83,7 +83,7 @@ export function FastenerSection() {
     (s) => {
       const placement = c.fastenerPlacement();
       return {
-        groups: fastenerGroups(s.doc.assembly).map((g) => ({ name: g.name, kind: g.kind, ids: g.ids, issue: !s.opening && g.ids.some((id) => placement?.issues.has(id)) })),
+        groups: fastenerGroups(s.doc.assembly).map((g) => ({ name: g.name, kind: g.kind, ids: g.ids, issue: !s.opening && !s.calcStopped && g.ids.some((id) => placement?.issues.has(id)) })),
         sel: s.assemblySelection?.kind === 'fasteners' ? s.assemblySelection.ids : null,
       };
     },

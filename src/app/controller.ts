@@ -74,7 +74,7 @@ import { moveDefinition } from '../features/move/definition';
 import { servoTargetInSketch } from '../features/servo/definition';
 import { pickFaceReference, pickPlanarFaceReference } from '../features/sketch/support';
 import type { GeometryClient } from '../geometry/client';
-import type { ExportPlacement, MeasureTarget, PartResult, VariantZone } from '../geometry/protocol';
+import type { EvaluationStep, ExportPlacement, MeasureTarget, PartResult, VariantZone } from '../geometry/protocol';
 import type { VariantMark } from '../features/series-mark';
 import { NATIVE_EXTENSION, NATIVE_MIME, parseNativeFile, serializeDocument } from '../io/native-format';
 import { canonicalHistory, historyToFile, objectsComplete, packObjects, unpackObjects, type VersionHistory } from '../io/version-store';
@@ -91,6 +91,7 @@ import { importSvgShape } from '../io/svg-import';
 import type { StampShape } from '../sketch/stamp';
 import { addProjected, chooseStamp, createSession, selectedStamp, setStampOptions, setPixelSize, setProjectable, setTool, type ProjectableCurve, type ProjectableFace, type SketchSession } from '../sketch/session';
 import type { AdviceAction } from './advice';
+import { STOP_CALC_AFTER_MS } from './calc-step';
 import type { SectionPlane } from '../geometry/protocol';
 import type { MeshData } from '../geometry/kernel';
 import { perfSnapshot, recordEvaluation, type PerfSnapshot } from './perf';
@@ -167,6 +168,9 @@ function displayFor(prev: PartDisplay | undefined, result: PartResult): PartDisp
   return { result, mesh: result.mesh, meshKey: result.meshKey, stale: failed, stepMs };
 }
 
+/** Durée (ms) avant de nommer l'étape en cours de calcul : un recalcul bref ne ferait que clignoter. */
+const CALC_STEP_DELAY_MS = 300;
+
 export class AppController {
   private viewport: Viewport | null = null;
   private readonly autosave: AutosaveScheduler | null;
@@ -193,6 +197,8 @@ export class AppController {
       this.openingTimer = null;
       const now = this.state.opening;
       if (!now || now.name !== watched.name || now.progress !== watched.progress) return;
+      // Une étape longue est en cours (elle est affichée, et peut s'arrêter) : ce n'est pas un blocage.
+      if (this.lastStep) return;
       this.toast('error', `L’ouverture de « ${now.name} » n’avance plus. Si VibeCAD vient d’être mis à jour, recharger la page la débloque (le projet est conservé).`, {
         actionLabel: 'Recharger la page',
         action: () => applyUpdate(),
@@ -218,6 +224,15 @@ export class AppController {
   }
 
   private set(partial: Partial<AppState>): void {
+    if (partial.evaluating !== undefined && partial.evaluating !== this.state.evaluating) {
+      this.busySince = performance.now();
+      if (!partial.evaluating) {
+        if (this.stepTimer) clearTimeout(this.stepTimer);
+        this.stepTimer = null;
+        this.lastStep = null;
+        partial = { ...partial, calcStep: null };
+      }
+    }
     // Les champs numériques connaissent les paramètres du projet (équations comme « largeur/2 »).
     if (partial.doc && partial.doc.parameters !== this.state.doc.parameters) setParameterScope(resolveParameters(partial.doc.parameters ?? []).values);
     // Séries d'essais : les versions calculées ne valent plus dès que le modèle change.
@@ -989,6 +1004,7 @@ export class AppController {
       isolatedEnsembleId: null,
       rollback: {},
       display: {},
+      calcStopped: null,
       preview: null,
       dialog: null,
       opening: doc.parts.some((p) => p.features.length > 0) ? { name: doc.name, progress: 0 } : null,
@@ -1036,6 +1052,81 @@ export class AppController {
   // =========================================================================
   // Recalcul
 
+  /** Début du calcul en cours (ou de sa dernière fin). */
+  private busySince = 0;
+  private lastStep: EvaluationStep | null = null;
+  private stepTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Pièces du dernier recalcul mené à bout : ce qui a changé depuis n'est plus à jour. */
+  private evaluatedParts = new Map<Id, Part>();
+  private holdPreview = false;
+
+  /** Étape annoncée par le moteur : montrée si elle dure, sans suivre chaque étape brève. */
+  private noteStep(step: EvaluationStep | undefined): void {
+    if (!step) return;
+    this.lastStep = step;
+    this.stepTimer ??= setTimeout(() => {
+      this.stepTimer = null;
+      if (this.state.evaluating) this.set({ calcStep: this.lastStep });
+    }, CALC_STEP_DELAY_MS);
+  }
+
+  /** Le calcul en cours dure assez pour que son arrêt soit proposé. */
+  get canStopCalculation(): boolean {
+    return this.state.evaluating && performance.now() - this.busySince >= STOP_CALC_AFTER_MS;
+  }
+
+  /**
+   * Arrête le calcul en cours. Aperçu : l'opération reste ouverte avec ses valeurs. Recalcul : le
+   * projet garde la modification, ses pièces pas recalculées restent affichées dans leur dernier
+   * état, marquées comme plus à jour, jusqu'à une reprise ou une autre modification.
+   */
+  stopCalculation(): boolean {
+    const step = this.lastStep;
+    const ms = performance.now() - this.busySince;
+    const kind = this.deps.client.stop();
+    if (!kind) return false;
+    this.evalSeq++;
+    this.previewSeq++;
+    const s = this.state;
+    const patch: Partial<AppState> = { evaluating: false, opening: null };
+    if (s.mode.kind === 'feature') patch.previewStopped = true;
+    if (kind === 'commit') {
+      const partId = step?.partId ?? s.activePartId;
+      patch.calcStopped = { partId, featureId: step?.featureId ?? null, ms };
+      const current = rolledBackDocument(s.doc, s.rollback).parts;
+      patch.display = Object.fromEntries(
+        Object.entries(s.display).map(([id, d]) => [id, id === partId || current.find((p) => p.id === id) !== this.evaluatedParts.get(id) ? { ...d, stale: true } : d]),
+      );
+    }
+    this.set(patch);
+    return true;
+  }
+
+  /** Reprend le recalcul arrêté (les pièces déjà finies viennent du cache des formes). */
+  resumeCalculation(): void {
+    if (this.state.calcStopped) void this.evaluate();
+  }
+
+  /** Relance l'aperçu arrêté, sans changer de réglage. */
+  resumePreview(): void {
+    if (this.state.previewStopped) void this.previewDraft();
+  }
+
+  /** Ouvre l'étape où le recalcul s'est arrêté, sans relancer aussitôt le même calcul en aperçu. */
+  editStoppedStep(): void {
+    const id = this.state.calcStopped?.featureId;
+    if (!id) return;
+    this.holdPreview = true;
+    this.editFeature(id);
+    this.holdPreview = false;
+  }
+
+  /** Échap pendant une opération : un aperçu qui dure s'arrête d'abord ; sinon l'opération se ferme. */
+  escapeDraft(): void {
+    if (this.canStopCalculation && this.stopCalculation()) return;
+    this.cancelDraft();
+  }
+
   async evaluate(): Promise<void> {
     if (this.state.kernel.status !== 'ready') return;
     const { doc, revision } = this.state;
@@ -1044,21 +1135,22 @@ export class AppController {
     if (rollback !== this.state.rollback) this.set({ rollback });
     const seq = ++this.evalSeq;
     const opened = !!this.state.opening;
-    this.set({ evaluating: true });
+    this.set({ evaluating: true, calcStopped: null });
     // Ouverture d'un projet : la barre d'avancement suit le calcul.
-    const onProgress = this.state.opening
-      ? (progress: number) => {
-          const o = this.state.opening;
-          if (o && seq === this.evalSeq) {
-            this.set({ opening: { ...o, progress } });
-            this.watchOpening();
-          }
-        }
-      : undefined;
+    const onProgress = (progress: number, step?: EvaluationStep) => {
+      this.noteStep(step);
+      const o = this.state.opening;
+      if (o && seq === this.evalSeq && progress !== o.progress) {
+        this.set({ opening: { ...o, progress } });
+        this.watchOpening();
+      }
+    };
     try {
-      const result = await this.deps.client.evaluate(rolledBackDocument(doc, rollback), undefined, onProgress);
+      const evaluated = rolledBackDocument(doc, rollback);
+      const result = await this.deps.client.evaluate(evaluated, undefined, onProgress);
       if (!result || seq !== this.evalSeq || revision !== this.state.revision || rollback !== this.state.rollback) return;
       recordEvaluation({ durationMs: result.durationMs, memoryBytes: result.memoryBytes, parts: doc.parts.length, steps: doc.parts.reduce((n, p) => n + p.features.length, 0) });
+      this.evaluatedParts = new Map(evaluated.parts.map((p) => [p.id, p]));
       const prev = this.state.display;
       const hadSolid = Object.values(prev).some((d) => (d.result.analysis?.solidCount ?? 0) > 0);
       const display: Record<Id, PartDisplay> = {};
@@ -2493,12 +2585,14 @@ export class AppController {
     if (mode.kind !== 'feature' || this.state.kernel.status !== 'ready') return;
     const draft = mode.draft;
     const seq = ++this.previewSeq;
+    if (this.holdPreview !== this.state.previewStopped) this.set({ previewStopped: this.holdPreview });
+    if (this.holdPreview) return;
     // Un aperçu long devenu inutile (paramètres changés) n'empêche pas le suivant de partir.
     this.deps.client.abortPreview(3000);
     // Témoin de calcul (barre d'état) pendant l'aperçu : un générateur lourd peut prendre plusieurs secondes.
     if (!this.state.evaluating) this.set({ evaluating: true });
     try {
-      const result = await this.deps.client.evaluate(this.previewDocument(draft), draft.feature.id);
+      const result = await this.deps.client.evaluate(this.previewDocument(draft), draft.feature.id, (_, step) => this.noteStep(step));
       const now = this.state.mode;
       if (!result || seq !== this.previewSeq || now.kind !== 'feature') return;
       const parts: Record<Id, PartResult> = {};

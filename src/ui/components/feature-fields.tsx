@@ -5,7 +5,7 @@ import { formatLength } from '../../domain/units';
 import { pointPosition } from '../../sketch/model';
 import type { FeatureStatus } from '../../domain/status';
 import type { SketchOption } from '../../features/panel-types';
-import { useAppState } from '../context';
+import { useAppState, useController } from '../context';
 import { Callout, Segmented } from './controls';
 
 export function SketchSelect(props: { value: string; options: SketchOption[]; onChange: (sketchId: string) => void }) {
@@ -40,6 +40,18 @@ export function DirectionField(props: { value: ExtentDirection; labels: Record<E
 /** État de l'aperçu : en calcul, à jour (avec ce qui sera ajouté ou retiré), ou problème. */
 export function PreviewStatus(props: { status: FeatureStatus | null; kind: 'add' | 'cut' | 'modify' }) {
   const { status } = props;
+  const c = useController();
+  const stopped = useAppState((s) => s.previewStopped);
+  if (stopped) {
+    return (
+      <Callout kind="warning">
+        <p>Aperçu arrêté.</p>
+        <button type="button" class="btn btn-small" id="resume-preview" onClick={() => c.resumePreview()}>
+          Relancer l’aperçu
+        </button>
+      </Callout>
+    );
+  }
   if (status === null) {
     return (
       <Callout kind="info">

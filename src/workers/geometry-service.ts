@@ -30,6 +30,7 @@ import type {
   StepTree,
   DocumentForWorker,
   EvaluationResult,
+  EvaluationStep,
   MeasureResult,
   PartResult,
   MeasureTarget,
@@ -49,6 +50,13 @@ export function meshOptionsFor(bbox: BoundingBox | null, quality: typeof DISPLAY
   const thread = { linearDeflection: Number((linear * quality.thread.linearFactor).toPrecision(2)), angularDeflection: quality.thread.angularDeflection };
   return { linearDeflection: linear, angularDeflection: quality.angularDeflection, thread };
 }
+
+type EvaluationProgress = (fraction: number, step?: EvaluationStep) => void;
+
+/** Une pièce au moins aussi longue à calculer (ms) s'enregistre dès qu'elle est finie. */
+const SAVE_EARLY_MS = 1000;
+
+const totalMs = (ev: PartEvaluation) => [...ev.stepMs.values()].reduce((a, b) => a + b, 0);
 
 export class GeometryService {
   private readonly resources = new Map<Id, ResourceData>();
@@ -93,40 +101,99 @@ export class GeometryService {
   takeSnapshots(): { key: string; snap: PartSnapshot }[] {
     const out: { key: string; snap: PartSnapshot }[] = [];
     for (const { part, ev } of this.pendingSnapshots.values()) {
-      try {
-        const options = meshOptionsFor(ev.analysis?.bbox ?? null, DISPLAY_MESH);
-        const data = ev.shape ? this.engine.meshOf(ev, options) : null;
-        const key = this.engine.meshCacheKey(ev, options);
-        const s = this.engine.snapshotOf(part, ev, data && key ? { key, data } : undefined);
-        if (s) out.push(s);
-      } catch {
-        // Une pièce qui ne se sérialise pas reste simplement hors du cache.
-      }
+      const entry = this.snapshot(part, ev);
+      if (entry) out.push(entry);
     }
     this.pendingSnapshots.clear();
     return out;
   }
 
-  /** `onProgress` : avancement de 0 à 1 (étapes de construction, puis maillages des pièces). */
-  evaluate(docIn: DocumentForWorker, knownMeshKeys: string[] = [], previewFeatureId?: Id, onProgress?: (fraction: number) => void): EvaluationResult {
+  /** Instantané d'une pièce avec son maillage ; null si elle ne s'y prête pas. */
+  private snapshot(part: Part, ev: PartEvaluation): { key: string; snap: PartSnapshot } | null {
+    try {
+      const options = meshOptionsFor(ev.analysis?.bbox ?? null, DISPLAY_MESH);
+      const data = ev.shape ? this.engine.meshOf(ev, options) : null;
+      const key = this.engine.meshCacheKey(ev, options);
+      return this.engine.snapshotOf(part, ev, data && key ? { key, data } : undefined);
+    } catch {
+      // Une pièce qui ne se sérialise pas reste simplement hors du cache.
+      return null;
+    }
+  }
+
+  /** Des pièces calculées attendent d'être enregistrées dans le cache des formes. */
+  get hasPendingSnapshots(): boolean {
+    return this.pendingSnapshots.size > 0;
+  }
+
+  /** `onProgress` : avancement de 0 à 1 (étapes de construction, puis maillages), et l'étape qui commence. */
+  evaluate(docIn: DocumentForWorker, knownMeshKeys: string[] = [], previewFeatureId?: Id, onProgress?: EvaluationProgress): EvaluationResult {
+    const run = this.evaluation(docIn, knownMeshKeys, previewFeatureId, onProgress);
+    for (;;) {
+      const next = run.next();
+      if (next.done) return next.value;
+    }
+  }
+
+  /**
+   * Même calcul, qui enregistre au fur et à mesure (`save`) les pièces longues déjà finies tant
+   * qu'il en reste à calculer : arrêter le calcul ne perd que la pièce en cours.
+   */
+  async evaluateSaving(
+    docIn: DocumentForWorker,
+    knownMeshKeys: string[],
+    previewFeatureId: Id | undefined,
+    onProgress: EvaluationProgress | undefined,
+    save: (entries: { key: string; snap: PartSnapshot }[]) => Promise<void>,
+  ): Promise<EvaluationResult> {
+    const saved = new Set<Id>();
+    const run = this.evaluation(docIn, knownMeshKeys, previewFeatureId, onProgress, saved);
+    for (;;) {
+      const next = run.next();
+      if (next.done) return next.value;
+      const { part, ev, more } = next.value;
+      // Aperçu : la pièce en cours de réglage change à chaque valeur, elle ne vaut pas d'être gardée.
+      if (!more || ev.fromCache || totalMs(ev) < SAVE_EARLY_MS || part.features.some((f) => f.id === previewFeatureId)) continue;
+      const entry = this.snapshot(part, ev);
+      if (!entry) continue;
+      await save([entry]);
+      saved.add(part.id);
+    }
+  }
+
+  private *evaluation(
+    docIn: DocumentForWorker,
+    knownMeshKeys: string[],
+    previewFeatureId?: Id,
+    onProgress?: EvaluationProgress,
+    saved: ReadonlySet<Id> = new Set(),
+  ): Generator<{ part: Part; ev: PartEvaluation; more: boolean }, EvaluationResult> {
     const t0 = performance.now();
     const doc = this.asDocument(docIn);
     const known = new Set(knownMeshKeys);
     // Un maillage compte comme une étape de construction.
     const meshes = doc.parts.length;
-    const evaluations = this.engine.evaluateDocument(doc, onProgress && ((done, total) => onProgress(done / (total + meshes))));
+    let fraction = 0;
+    if (onProgress) this.engine.onBegin = (part, index) => onProgress(fraction, { partId: part.id, featureId: part.features[index]!.id, index: index + 1, count: part.features.length });
+    let evaluations: PartEvaluation[];
+    try {
+      evaluations = yield* this.engine.evaluation(doc, onProgress && ((done, total) => onProgress((fraction = done / (total + meshes)))));
+    } finally {
+      this.engine.onBegin = null;
+    }
     const steps = doc.parts.reduce((n, p) => n + p.features.length, 0);
     const parts = evaluations.map((ev, i) => {
+      const count = doc.parts[i]!.features.length;
+      if (count) onProgress?.(fraction, { partId: ev.partId, featureId: null, index: count, count });
       const r = this.partResult(ev, known, previewFeatureId);
-      onProgress?.((steps + i + 1) / (steps + meshes));
+      onProgress?.((fraction = (steps + i + 1) / (steps + meshes)));
       return r;
     });
     if (!previewFeatureId) {
       doc.parts.forEach((part, i) => {
         const ev = evaluations[i]!;
-        if (ev.fromCache || ev.stepMs.size === 0) return;
-        const ms = [...ev.stepMs.values()].reduce((a, b) => a + b, 0);
-        if (ms >= 200 || part.features.length >= 10) this.pendingSnapshots.set(part.id, { part, ev });
+        if (ev.fromCache || ev.stepMs.size === 0 || saved.has(part.id)) return;
+        if (totalMs(ev) >= 200 || part.features.length >= 10) this.pendingSnapshots.set(part.id, { part, ev });
       });
     }
     return { parts, durationMs: performance.now() - t0, memoryBytes: this.kernel.memoryBytes() };

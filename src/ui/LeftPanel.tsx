@@ -227,6 +227,8 @@ function PartsSection(props: { tabbed?: boolean }) {
   /** Insertions d'un ensemble (ses blocs), dans l'assemblage principal ou dans un autre ensemble. */
   const insertionsOf = (subId: Id): Copy[] =>
     [null, ...ensembles.map((e) => e.id)].flatMap((level) => levelContent(level).instances.filter((i) => i.subassemblyId === subId).map((inst) => ({ inst, level })));
+  const calcPart = useAppState((s) => s.calcStep?.partId ?? null);
+  const stoppedPart = useAppState((s) => s.calcStopped?.partId ?? null);
   /** Étapes en défaut de chaque pièce : signalées sur sa ligne. */
   const issues = useAppState(
     (s) =>
@@ -447,7 +449,8 @@ function PartsSection(props: { tabbed?: boolean }) {
                         ×{copies.length}
                       </span>
                     ) : null}
-                    {issues[p.id] ? (
+                    {calcPart === p.id ? <span class="calc-mark" title="Calcul en cours" /> : null}
+                    {stoppedPart === p.id ? <span class="part-issue" title="Calcul arrêté"><span class="visually-hidden"> Calcul arrêté</span></span> : issues[p.id] ? (
                       <span class={`part-issue${issues[p.id]!.error ? ' is-error' : ''}`} title={issues[p.id]!.text}>
                         <span class="visually-hidden"> {issues[p.id]!.text}</span>
                       </span>
@@ -1017,6 +1020,8 @@ function HistorySection(props: { tabbed?: boolean }) {
     (s) => Object.fromEntries((part ? (s.display[part.id]?.result.sketches ?? []) : []).map((k) => [k.featureId, k.dof])) as Record<Id, number>,
     (a, b) => JSON.stringify(a) === JSON.stringify(b),
   );
+  const calcStep = useAppState((s) => s.calcStep?.featureId ?? null);
+  const stoppedStep = useAppState((s) => s.calcStopped?.featureId ?? null);
   const selection = useAppState((s) => s.selection);
   const draft = useAppState((s) => (s.mode.kind === 'feature' && s.mode.draft.isNew ? s.mode.draft.feature : null));
   const editingSketch = useAppState((s) => (s.mode.kind === 'sketch' ? s.mode.session.featureId : null));
@@ -1043,6 +1048,10 @@ function HistorySection(props: { tabbed?: boolean }) {
   useEffect(() => {
     if (editingStep || editingSketch || pickedStep) list.current?.querySelector('.feature-row.is-selected')?.scrollIntoView({ block: 'nearest' });
   }, [editingStep, editingSketch, pickedStep, part?.id]);
+  // Calcul arrêté : l'étape en cause, en vue.
+  useEffect(() => {
+    if (stoppedStep) list.current?.querySelector('.feature-row.is-stopped')?.scrollIntoView({ block: 'nearest' });
+  }, [stoppedStep, part?.id]);
   if (!part) return null;
   const statusOf = (id: Id) => statuses?.find((st) => st.featureId === id);
   const menuFeature = featureMenu ? part.features.find((f) => f.id === featureMenu.id) : undefined;
@@ -1171,7 +1180,7 @@ function HistorySection(props: { tabbed?: boolean }) {
             return (
               <li key={f.id} data-step={nested ? undefined : index + 1}>
                 <div
-                  class={`feature-row${selected || editingSketch === f.id || editingStep === f.id ? ' is-selected' : ''}${status?.state === 'blocked' ? ' is-blocked' : ''}${after ? ' is-rolled-back' : ''}${(f.type === 'sketch' || f.type === 'image' || f.type === 'plane' || f.type === 'axis') && f.visible === false ? ' is-hidden' : ''}`}
+                  class={`feature-row${selected || editingSketch === f.id || editingStep === f.id ? ' is-selected' : ''}${status?.state === 'blocked' ? ' is-blocked' : ''}${after ? ' is-rolled-back' : ''}${stoppedStep === f.id ? ' is-stopped' : ''}${(f.type === 'sketch' || f.type === 'image' || f.type === 'plane' || f.type === 'axis') && f.visible === false ? ' is-hidden' : ''}`}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setFeatureMenu({ id: f.id, x: e.clientX, y: e.clientY });
@@ -1218,7 +1227,7 @@ function HistorySection(props: { tabbed?: boolean }) {
                       }}
                     >
                       <span class="feature-icon-wrap">
-                        <Icon name={def.icon} class="feature-icon" />
+                        {calcStep === f.id ? <span class="calc-mark" title="Étape en cours de calcul" /> : <Icon name={def.icon} class="feature-icon" />}
                         {after ? null : <StatusDot status={status} dof={f.type === 'sketch' ? (sketchDof[f.id] ?? null) : null} />}
                       </span>
                       <span class="feature-texts">
@@ -1233,6 +1242,7 @@ function HistorySection(props: { tabbed?: boolean }) {
                         </span>
                         <span class="status-line">
                           {after ? <span class="visually-hidden">{editingIndex >= 0 ? 'Après l’esquisse' : 'Non calculée'}</span> : <StatusBadge status={status} />}
+                          {stoppedStep === f.id ? <span class="status-badge status-warning">Arrêtée</span> : null}
                           <span class="summary">{featureSummary(f)}</span>
                           {!after && (stepMs?.[f.id] ?? 0) >= SLOW_STEP_MS ? (
                             <span class={`step-time${stepMs![f.id]! >= 1000 ? ' is-slow' : ''}`} title="Durée de calcul de cette étape (dernière mesure)">
@@ -1554,8 +1564,8 @@ function AssemblyTabs() {
         joints: (a?.joints.length ?? 0) + (a?.couplings?.length ?? 0),
         fasteners: a?.fasteners?.length ?? 0,
         // À l’ouverture d’un projet, les pièces ne sont pas encore calculées : pas de fausse alerte.
-        jointIssues: (s.opening ? 0 : (c.assemblyPlacement()?.issues.size ?? 0)) + (a?.couplings ?? []).filter((k) => couplingProblem(a!, k)).length,
-        fastenerIssues: s.opening ? 0 : (c.fastenerPlacement()?.issues.size ?? 0),
+        jointIssues: (s.opening || s.calcStopped ? 0 : (c.assemblyPlacement()?.issues.size ?? 0)) + (a?.couplings ?? []).filter((k) => couplingProblem(a!, k)).length,
+        fastenerIssues: s.opening || s.calcStopped ? 0 : (c.fastenerPlacement()?.issues.size ?? 0),
       };
     },
     (a, b) => JSON.stringify(a) === JSON.stringify(b),

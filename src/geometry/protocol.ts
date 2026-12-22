@@ -180,8 +180,18 @@ export interface SectionPart {
   cutFaces: number[];
 }
 
+/** Étape que le moteur est en train de calculer (annoncée avant de commencer). */
+export interface EvaluationStep {
+  partId: Id;
+  /** Null : maillage d'affichage de la pièce, une fois ses étapes calculées. */
+  featureId: Id | null;
+  /** Rang de l'étape dans l'historique de la pièce (à partir de 1), et nombre d'étapes. */
+  index: number;
+  count: number;
+}
+
 export type WorkerResponse =
-  | { id: number; progress: number }
+  | { id: number; progress: number; step?: EvaluationStep }
   | { id: number; ok: true; result: unknown }
   | { id: number; ok: false; error: { message: string; detail?: string } };
 

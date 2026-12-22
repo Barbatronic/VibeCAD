@@ -147,7 +147,7 @@ export function installKeyboard(controller: AppController): () => void {
           controller.updateSession(escape);
           return;
         case 'feature':
-          controller.cancelDraft();
+          controller.escapeDraft();
           return;
         case 'pick-support':
           controller.cancelPickSupport();

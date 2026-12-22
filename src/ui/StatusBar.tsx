@@ -1,4 +1,5 @@
 import { LEVELS, type Level } from '../app/levels';
+import { calcStepLabel, STOP_CALC_AFTER_MS } from '../app/calc-step';
 import type { AppState } from '../app/state';
 import { isDirty } from '../app/state';
 import { formatLength, formatNumber, formatVolume } from '../domain/units';
@@ -95,6 +96,8 @@ const BUSY_DELAY_MS = 250;
  * avec le temps écoulé, en tête de la barre d'état. Le panneau de droite ne le cache jamais.
  */
 function BusyStatus() {
+  const c = useController();
+  const step = useAppState(calcStepLabel);
   const busy = useAppState((s) => s.evaluating && !s.opening && s.kernel.status === 'ready');
   const [elapsed, setElapsed] = useState<number | null>(null);
   useEffect(() => {
@@ -112,13 +115,20 @@ function BusyStatus() {
   }, [busy]);
   if (elapsed === null) return null;
   const seconds = Math.floor(elapsed / 1000);
+  const label = step ?? 'Calcul en cours';
   return (
     <>
       <span class="busy-bar" aria-hidden="true" />
-      <span class="item busy-status" role="status" title="Le modèle est en cours de calcul ; vous pouvez continuer à travailler.">
+      <span class="item busy-status" role="status" title={`Calcul en cours${step ? ` : ${step}` : ''}`}>
         <span class="spinner" />
-        Calcul en cours{seconds >= 1 ? ` · ${seconds} s` : '…'}
+        <span class="busy-label">{label}</span>
+        {seconds >= 1 ? ` · ${seconds} s` : '…'}
       </span>
+      {elapsed >= STOP_CALC_AFTER_MS ? (
+        <button type="button" class="btn btn-small busy-stop" id="stop-calc" onClick={() => c.stopCalculation()}>
+          <Icon name="close" /> Arrêter
+        </button>
+      ) : null}
     </>
   );
 }

@@ -29,6 +29,8 @@ interface StepRecord {
   /** Cause d'échec de la chaîne du solide après cette étape (null si la chaîne est saine). */
   failureAfter: Id | null;
   lastUsed: number;
+  /** Durée de calcul de l'étape (ms). */
+  ms?: number;
 }
 
 type StepFileEntry =
@@ -59,7 +61,7 @@ export interface PartEvaluation {
   sheet: SheetState | null;
   /** Images de référence : repère de leur support. */
   images: { featureId: Id; frame: Frame3D }[];
-  /** Durée de calcul (ms) des étapes calculées à ce passage (une étape reprise du cache n'y est pas). */
+  /** Durée de calcul (ms) des étapes calculées à ce passage ; pièce reprise du cache des formes : celles d'alors. */
   stepMs: Map<Id, number>;
   /** Pièce reprise du cache des formes (sans rejouer son historique). */
   fromCache?: boolean;
@@ -86,6 +88,8 @@ export interface PartSnapshot {
   failedFeatureId: Id | null;
   images: { featureId: Id; frame: Frame3D }[];
   shape: SerializedShape | null;
+  /** Durée de calcul de chaque étape (ms), quand elle est connue. */
+  stepMs?: Record<Id, number>;
   mesh?: { key: string; data: MeshData };
 }
 
@@ -112,6 +116,8 @@ export class RecomputeEngine {
   private readonly meshes = new Map<string, { mesh: MeshData; lastUsed: number }>();
   private generation = 0;
   private onStep: (() => void) | null = null;
+  /** Appelé juste avant de calculer une étape (pas pour une étape reprise du cache). */
+  onBegin: ((part: Part, index: number) => void) | null = null;
   /** Instantanés lus dans le cache des formes, en attente d'être repris (clé d'instantané). */
   private readonly snapshots = new Map<string, PartSnapshot>();
   /** Pièces reprises d'un instantané : forme relue (détenue par le moteur) et données. */
@@ -129,6 +135,18 @@ export class RecomputeEngine {
    * `onStep` est appelé après chaque étape (avancement : étapes faites, étapes au total).
    */
   evaluateDocument(doc: CadDocument, onStep?: (done: number, total: number) => void, opts: { aside?: boolean } = {}): PartEvaluation[] {
+    const run = this.evaluation(doc, onStep, opts);
+    for (;;) {
+      const next = run.next();
+      if (next.done) return next.value;
+    }
+  }
+
+  /**
+   * Même calcul, rendu pièce par pièce : de quoi enregistrer une pièce finie avant de passer à la
+   * suivante. `more` : il reste une pièce à calculer après celle-ci.
+   */
+  *evaluation(doc: CadDocument, onStep?: (done: number, total: number) => void, opts: { aside?: boolean } = {}): Generator<{ part: Part; ev: PartEvaluation; more: boolean }, PartEvaluation[]> {
     // À part (versions d'essai d'une pièce) : le calcul ne compte pas comme un recalcul du projet,
     // les étapes du projet ouvert ne vieillissent pas et ne sont pas libérées.
     const gen = opts.aside ? this.generation : ++this.generation;
@@ -139,10 +157,11 @@ export class RecomputeEngine {
     const { order, cyclic } = partOrder(doc);
     const finals = new Map<Id, { shape: KernelShape; key: string }>();
     const byId = new Map<Id, PartEvaluation>();
-    for (const part of order) {
+    for (const [rank, part] of order.entries()) {
       const ev = this.walkPart(part, gen, finals, cyclic);
       byId.set(part.id, ev);
       if (ev.shape && ev.shapeKey) finals.set(part.id, { shape: ev.shape, key: ev.shapeKey });
+      yield { part, ev, more: order.slice(rank + 1).some((p) => !this.isKnown(p)) };
     }
     this.onStep = null;
     if (!opts.aside) this.evict(gen);
@@ -234,6 +253,7 @@ export class RecomputeEngine {
         analysis: ev.analysis,
         failedFeatureId: ev.failedFeatureId,
         images: ev.images,
+        stepMs: Object.fromEntries([...ev.stepKeys].flatMap(([id, key]) => (this.records.get(key)?.ms !== undefined ? [[id, this.records.get(key)!.ms!]] : []))),
         shape: ev.shape ? this.kernel.serializeShape(ev.shape) : null,
         ...(mesh ? { mesh } : {}),
       },
@@ -282,9 +302,16 @@ export class RecomputeEngine {
       stepKeys: h.keys,
       sheet: null,
       images: s.images,
-      stepMs: new Map(),
+      stepMs: new Map(Object.entries(s.stepMs ?? {})),
       fromCache: true,
     };
+  }
+
+  /** Vrai si la pièce se reprend sans calcul (étapes en mémoire ou instantané). */
+  private isKnown(part: Part): boolean {
+    if (part.features.length === 0) return true;
+    const h = this.historyKeys(part);
+    return !!h && (this.records.has(h.last) || this.hasSnapshot(h.snapshot));
   }
 
   /** Libère tous les objets du noyau détenus par le moteur. */
@@ -331,7 +358,7 @@ export class RecomputeEngine {
     const images: { featureId: Id; frame: Frame3D }[] = [];
     const marks: { featureId: Id; shape: KernelShape }[] = [];
 
-    for (const feature of part.features) {
+    for (const [rank, feature] of part.features.entries()) {
       // Références vers d'autres pièces : la clé de l'étape suit leur forme finale.
       const external = externalParts(feature);
       const extKey = external.map((id) => `${id}=${finals.get(id)?.key ?? '-'}`).join(',');
@@ -343,9 +370,11 @@ export class RecomputeEngine {
         this.records.set(key, record);
       }
       if (!record) {
+        this.onBegin?.(part, rank);
         const t0 = performance.now();
         record = this.computeStep(feature, key, { ...state, sketches: sketchMap, datums: datumMap, axes: axisMap, tools: toolModes, blends, sheet, finals });
-        stepMs.set(feature.id, performance.now() - t0);
+        record.ms = performance.now() - t0;
+        stepMs.set(feature.id, record.ms);
         this.records.set(key, record);
       }
       record.lastUsed = gen;

@@ -81,15 +81,18 @@ export async function getSnapshots(keys: string[]): Promise<[string, PartSnapsho
   return found;
 }
 
-/** Enregistre des instantanés, puis retire les plus anciens au-delà de la taille permise. */
-export async function putSnapshots(entries: { key: string; snap: PartSnapshot }[]): Promise<void> {
+/**
+ * Enregistre des instantanés, puis retire les plus anciens au-delà de la taille permise ; sans ce
+ * ménage (`tidy` faux) au milieu d'un calcul : il relit tout le cache.
+ */
+export async function putSnapshots(entries: { key: string; snap: PartSnapshot }[], tidy = true): Promise<void> {
   const db = entries.length ? await open() : null;
   if (!db) return;
   const tx = db.transaction(STORE, 'readwrite');
   const store = tx.objectStore(STORE);
   for (const { key, snap } of entries) store.put({ key, usedAt: Date.now(), bytes: sizeOf(snap), snap } satisfies Entry);
   await done(tx);
-  await prune(db);
+  if (tidy) await prune(db);
 }
 
 async function prune(db: IDBDatabase): Promise<void> {

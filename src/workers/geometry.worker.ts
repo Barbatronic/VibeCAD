@@ -6,7 +6,7 @@ import wasmUrl from 'replicad-opencascadejs/wasm?url';
 import { KernelError } from '../geometry/kernel';
 import { loadOpenCascade } from '../geometry/occt/loader';
 import { OcctKernel } from '../geometry/occt/occt-kernel';
-import type { WorkerRequest, WorkerResponse } from '../geometry/protocol';
+import type { EvaluationStep, WorkerRequest, WorkerResponse } from '../geometry/protocol';
 import { GeometryService } from './geometry-service';
 import { cacheStats, clearCache, getSnapshots, putSnapshots } from './shape-cache';
 
@@ -40,15 +40,16 @@ async function handle(req: WorkerRequest): Promise<unknown> {
     case 'evaluate': {
       // Cache des formes : les pièces déjà calculées (même historique) sont reprises sans rejouer leurs étapes.
       svc.preloadSnapshots(await getSnapshots(svc.snapshotKeys(req.doc)));
-      // Avancement envoyé au plus toutes les 100 ms : le fil principal n'est pas inondé.
+      // Avancement envoyé au plus toutes les 100 ms : le fil principal n'est pas inondé. L'étape qui
+      // commence est toujours annoncée : elle peut durer, et le worker ne dira plus rien d'ici là.
       let last = 0;
-      const progress = (fraction: number) => {
+      const progress = (fraction: number, step?: EvaluationStep) => {
         const now = performance.now();
-        if (now - last < 100) return;
+        if (!step && now - last < 100) return;
         last = now;
-        scope.postMessage({ id: req.id, progress: fraction });
+        scope.postMessage({ id: req.id, progress: fraction, ...(step ? { step } : {}) });
       };
-      return svc.evaluate(req.doc, req.knownMeshKeys, req.previewFeatureId, progress);
+      return svc.evaluateSaving(req.doc, req.knownMeshKeys, req.previewFeatureId, progress, (entries) => putSnapshots(entries, false).catch(() => undefined));
     }
     case 'exportStep':
       return svc.exportStep(req.doc, req.partIds, req.placements, req.tree);
@@ -107,7 +108,8 @@ scope.addEventListener('message', (event) => {
     try {
       const result = await handle(req);
       scope.postMessage({ id: req.id, ok: true, result });
-      if (req.type === 'evaluate' && !req.previewFeatureId) scheduleSnapshotSave();
+      // Aperçu compris : il a pu repousser l'enregistrement du recalcul d'avant.
+      if (req.type === 'evaluate' && (await getService()).hasPendingSnapshots) scheduleSnapshotSave();
     } catch (err) {
       const message =
         err instanceof KernelError || err instanceof Error ? err.message : 'Le calcul géométrique a échoué.';

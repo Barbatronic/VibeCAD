@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { calcStepLabel, stepNames } from '../app/calc-step';
 import { leafFilter } from '../app/ensemble-scope';
 import { partShown, type AppState } from '../app/state';
 import type { Assembly, AssemblyFastener, HoleFeature, ImageFeature, Part, SketchFeature } from '../domain/model';
@@ -1166,6 +1167,32 @@ function ViewControls() {
   );
 }
 
+/** Suites d'un recalcul arrêté : le reprendre, corriger l'étape en cause ou revenir en arrière. */
+function StoppedActions() {
+  const c = useController();
+  const data = useAppState(
+    (s) => ({ step: !!s.calcStopped?.featureId, undo: s.history.past[s.history.past.length - 1]?.label ?? null }),
+    (a, b) => a.step === b.step && a.undo === b.undo,
+  );
+  return (
+    <span class="stopped-actions">
+      <button type="button" class="btn btn-small btn-primary" onClick={() => c.resumeCalculation()}>
+        Reprendre
+      </button>
+      {data.step ? (
+        <button type="button" class="btn btn-small" onClick={() => c.editStoppedStep()}>
+          Modifier l’étape
+        </button>
+      ) : null}
+      {data.undo ? (
+        <button type="button" class="btn btn-small" title={`Annuler : ${data.undo}`} onClick={() => c.undo()}>
+          Annuler la modification
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
 function Banner() {
   const info = useAppState(
     (s) => {
@@ -1174,7 +1201,11 @@ function Banner() {
       if (s.mode.kind === 'feature') return { kind: s.mode.draft.feature.type === 'pocket' || s.mode.draft.feature.type === 'hole' || s.mode.draft.feature.type === 'servo' ? 'preview cut' : 'preview', text: 'Aperçu — non validé' };
       if (s.mode.kind === 'pick-support') return { kind: 'sketch', text: 'Choisissez un plan ou une face plane' };
       if (s.mode.kind === 'measure') return { kind: 'sketch', text: 'Mesure : cliquez des arêtes ou des faces' };
-      const stale = s.doc.parts.find((p) => s.display[p.id]?.stale);
+      if (s.calcStopped) {
+        const n = stepNames(s, s.calcStopped);
+        return { kind: 'stopped', text: `Calcul arrêté après ${Math.max(1, Math.round(s.calcStopped.ms / 1000))} s : ${n.part}${n.feature ? ` · ${n.feature}` : ''}` };
+      }
+      const stale = s.doc.parts.find((p) => s.display[p.id]?.stale && s.display[p.id]!.result.failedFeatureId);
       if (stale) {
         const result = s.display[stale.id]!.result;
         const failedStatus = result.statuses.find((st) => st.featureId === result.failedFeatureId);
@@ -1193,8 +1224,9 @@ function Banner() {
   if (!info) return null;
   return (
     <div class={`overlay-banner ${info.kind}`} role="status">
-      <Icon name={info.kind === 'stale' ? 'warning' : info.kind.startsWith('preview') ? 'info' : info.kind === 'context' ? 'pivot' : 'sketch'} />
+      <Icon name={info.kind === 'stale' || info.kind === 'stopped' ? 'warning' : info.kind.startsWith('preview') ? 'info' : info.kind === 'context' ? 'pivot' : 'sketch'} />
       <span>{info.text}</span>
+      {info.kind === 'stopped' ? <StoppedActions /> : null}
       {info.kind === 'context' ? (
         <button type="button" class="tl-link" id="leave-context" onClick={() => c.leaveAssemblyContext()}>
           Revenir à l’assemblage
@@ -1390,6 +1422,10 @@ export function ViewportHost() {
               <span style={{ width: `${Math.round(state.opening.progress * 100)}%` }} />
             </div>
             <span class="opening-percent">{Math.round(state.opening.progress * 100)} %</span>
+            <span class="opening-step">{calcStepLabel(state) ?? ' '}</span>
+            <button type="button" class="btn btn-small" id="stop-opening" onClick={() => c.stopCalculation()}>
+              Arrêter le calcul
+            </button>
           </div>
         </div>
       ) : null}

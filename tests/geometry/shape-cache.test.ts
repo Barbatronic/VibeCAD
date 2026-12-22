@@ -11,6 +11,8 @@ import { RecomputeEngine, type PartSnapshot } from '../../src/features/engine';
 import type { GeometryKernel } from '../../src/geometry/kernel';
 import { parseNativeFile } from '../../src/io/native-format';
 import { addRectangle } from '../../src/sketch/model';
+import { documentForWorker } from '../../src/geometry/protocol';
+import { GeometryService } from '../../src/workers/geometry-service';
 import { getKernel } from '../helpers/kernel';
 
 let kernel: GeometryKernel;
@@ -100,4 +102,34 @@ describe('cache des formes', () => {
     expect(ev.fromCache).toBeFalsy();
     expect(ev.analysis!.solidCount).toBe(1);
   });
+
+  it('annonce chaque étape avant de la calculer, et enregistre une pièce longue avant de passer à la suivante', async () => {
+    const parsed = parseNativeFile(readFileSync('tests/fixtures/heavy/mg996r.vibecad', 'utf8'));
+    if (!parsed.ok) throw new Error('fixture');
+    const added = addPart(parsed.doc, 'Suivante');
+    const doc = addFeature(added.doc, added.partId, makePrimitiveFeature(added.doc, findPart(added.doc, added.partId)!, 'box'));
+    const [heavy, next] = doc.parts;
+    const log: string[] = [];
+    const saved: [string, PartSnapshot][] = [];
+    const service = new GeometryService(kernel);
+    const result = await service.evaluateSaving(
+      documentForWorker(doc),
+      [],
+      undefined,
+      (_, step) => step?.featureId && log.push(`${step.partId}:${step.index}/${step.count}`),
+      async (entries) => {
+        log.push('enregistrée');
+        saved.push(...entries.map((e) => [e.key, e.snap] as [string, PartSnapshot]));
+      },
+    );
+    const count = heavy!.features.length;
+    expect(log).toEqual([...heavy!.features.map((_, i) => `${heavy!.id}:${i + 1}/${count}`), 'enregistrée', `${next!.id}:1/1`]);
+    // Moteur neuf, comme après un arrêt : la pièce enregistrée n'est pas recalculée, ses durées sont gardées.
+    const e = engine();
+    e.preloadSnapshots(saved);
+    const again = e.evaluateDocument(doc);
+    expect(again[0]!.fromCache).toBe(true);
+    expect(Object.fromEntries(again[0]!.stepMs)).toEqual(result.parts[0]!.stepMs);
+    expect(again[1]!.fromCache).toBeUndefined();
+  }, 60_000);
 });

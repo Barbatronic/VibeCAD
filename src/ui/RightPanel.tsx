@@ -212,7 +212,7 @@ function FeaturePanel() {
             update={(change) => c.updateDraft(change as never)}
             setField={(name, text, result) => c.setDraftField(name, text, result as never)}
             confirm={() => c.confirmDraft()}
-            cancel={() => c.cancelDraft()}
+            cancel={() => c.escapeDraft()}
           />
         ) : (
           <p>Cette étape n’a pas de paramètres modifiables.</p>

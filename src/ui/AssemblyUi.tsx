@@ -415,7 +415,7 @@ export function JointsSection() {
           moving: a.instances.find((i) => i.id === j.moving.instanceId)?.name ?? '?',
           base: a.instances.find((i) => i.id === j.base.instanceId)?.name ?? '?',
           ends: [j.moving.instanceId, j.base.instanceId],
-          issue: s.opening ? null : (placement?.issues.get(j.id) ?? null),
+          issue: s.opening || s.calcStopped ? null : (placement?.issues.get(j.id) ?? null),
         })),
         sel: s.assemblySelection,
         names: Object.fromEntries(a.instances.map((i) => [i.id, i.name])) as Record<string, string>,
@@ -604,7 +604,7 @@ function JointName({ joint }: { joint: AssemblyJoint }) {
 
 function JointPanel({ joint }: { joint: AssemblyJoint }) {
   const c = useController();
-  const issue = useAppState((s) => (s.opening ? null : (c.assemblyPlacement()?.issues.get(joint.id) ?? null)));
+  const issue = useAppState((s) => (s.opening || s.calcStopped ? null : (c.assemblyPlacement()?.issues.get(joint.id) ?? null)));
   const animating = useAppState((s) => s.jointAnimation === joint.id);
   const free = jointFreedoms(joint.kind);
   const kinds: JointKind[] = ['fixed', 'revolute', 'slider', 'cylindrical', 'spherical', 'planar'];

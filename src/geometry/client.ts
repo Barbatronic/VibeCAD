@@ -11,6 +11,7 @@ import type { Vec3 } from '../math/vec';
 import {
   documentForWorker,
   type EvaluationResult,
+  type EvaluationStep,
   type MeasureTarget,
   type WorkerRequest,
   type WorkerResponse,
@@ -27,10 +28,13 @@ import type { VariantMark } from '../features/series-mark';
 type RequestType = WorkerRequest['type'];
 type RequestBody<T extends RequestType> = Omit<Extract<WorkerRequest, { type: T }>, 'id'>;
 
+/** Avancement (0 à 1) et, quand elle commence, l'étape calculée. */
+type ProgressListener = (fraction: number, step?: EvaluationStep) => void;
+
 interface QueuedEvaluation {
   doc: CadDocument;
   previewFeatureId: Id | undefined;
-  onProgress?: (fraction: number) => void;
+  onProgress?: ProgressListener;
   resolve: (result: EvaluationResult | null) => void;
   reject: (err: Error) => void;
 }
@@ -50,7 +54,7 @@ const MESH_CACHE_LIMIT = 40;
 export class GeometryClient {
   private worker!: Worker;
   private nextId = 1;
-  private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; progress?: (fraction: number) => void }>();
+  private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; progress?: ProgressListener }>();
   private readonly sentResources = new Set<string>();
   private readonly meshes = new Map<string, MeshData>();
   private running = false;
@@ -95,22 +99,46 @@ export class GeometryClient {
     if (!cur || !cur.job.previewFeatureId || this.crashed) return false;
     if (performance.now() - cur.startedAt < minAgeMs) return false;
     if ([...this.pending.keys()].some((id) => id !== cur.requestId)) return false;
+    this.replaceWorker(cur);
+    void this.pump();
+    return true;
+  }
+
+  /**
+   * Arrête le recalcul ou l'aperçu en cours, à la demande de l'utilisateur, avec ce qui attend
+   * derrière lui (mesure, coupe… : leur demande échoue). Rien ne repart de soi-même. Rend le genre
+   * de calcul arrêté, ou null si aucun n'est en cours.
+   */
+  stop(): 'commit' | 'preview' | null {
+    const cur = this.current;
+    if (!cur || this.crashed) return null;
+    const waiting = [this.queuedCommit, this.queuedPreview];
+    const kind = cur.job.previewFeatureId && !this.queuedCommit ? 'preview' : 'commit';
+    this.queuedCommit = this.queuedPreview = null;
+    this.replaceWorker(cur);
+    for (const job of waiting) job?.resolve(null);
+    return kind;
+  }
+
+  /** Remplace le worker, bloqué dans le noyau, par un neuf ; le calcul en cours rend `null`. */
+  private replaceWorker(cur: NonNullable<GeometryClient['current']>): void {
     this.pending.delete(cur.requestId);
+    const others = [...this.pending.values()];
+    this.pending.clear();
     this.worker.terminate();
     this.spawn();
     this.sentResources.clear();
     this.current = null;
     this.running = false;
     cur.job.resolve(null);
-    void this.pump();
-    return true;
+    for (const p of others) p.reject(new GeometryWorkerError('Calcul arrêté.'));
   }
 
   private onMessage(msg: WorkerResponse): void {
     const p = this.pending.get(msg.id);
     if (!p) return;
     if ('progress' in msg) {
-      p.progress?.(msg.progress);
+      p.progress?.(msg.progress, msg.step);
       return;
     }
     this.pending.delete(msg.id);
@@ -122,7 +150,7 @@ export class GeometryClient {
     type: T,
     body: Omit<RequestBody<T>, 'type'>,
     transfer: Transferable[] = [],
-    progress?: (fraction: number) => void,
+    progress?: ProgressListener,
   ): Promise<WorkerResultMap[T]> {
     if (this.crashed) return Promise.reject(this.crashed);
     const id = this.nextId++;
@@ -147,7 +175,7 @@ export class GeometryClient {
    * jamais un recalcul validé en attente, et il est lui-même remplacé par l'aperçu suivant.
    * `onProgress` : avancement du calcul, de 0 à 1.
    */
-  evaluate(doc: CadDocument, previewFeatureId?: Id, onProgress?: (fraction: number) => void): Promise<EvaluationResult | null> {
+  evaluate(doc: CadDocument, previewFeatureId?: Id, onProgress?: ProgressListener): Promise<EvaluationResult | null> {
     return new Promise((resolve, reject) => {
       const job: QueuedEvaluation = { doc, previewFeatureId, resolve, reject, ...(onProgress ? { onProgress } : {}) };
       if (previewFeatureId) {

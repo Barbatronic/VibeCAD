@@ -7,7 +7,7 @@ import type { MechanismResult, MotionResult } from './mechanism';
 import type { StepResource } from '../domain/model';
 import type { TutorialId } from '../tutorials';
 import type { Level } from './levels';
-import type { SectionPlane } from '../geometry/protocol';
+import type { EvaluationStep, SectionPlane } from '../geometry/protocol';
 import type { RollbackState } from './rollback';
 import type { PrintVariant } from './fabrication';
 import type { ControlLaw } from './control-law';
@@ -261,6 +261,12 @@ export interface AppState {
   hover: ModelPick | null;
   display: Record<Id, PartDisplay>;
   evaluating: boolean;
+  /** Étape en cours de calcul (seulement si le calcul dure : rien pour un recalcul bref). */
+  calcStep: EvaluationStep | null;
+  /** Recalcul arrêté à la demande : pièce et étape où il en était, durée écoulée. */
+  calcStopped: { partId: Id; featureId: Id | null; ms: number } | null;
+  /** Aperçu arrêté à la demande : il ne repart qu'à la prochaine modification, ou sur demande. */
+  previewStopped: boolean;
   /** Projet en cours d'ouverture : nom et avancement du premier calcul (0 à 1). */
   opening: { name: string; progress: number } | null;
   lastEvaluation: { durationMs: number; memoryBytes: number } | null;
@@ -453,6 +459,9 @@ export function initialState(): AppState {
     hover: null,
     display: {},
     evaluating: false,
+    calcStep: null,
+    calcStopped: null,
+    previewStopped: false,
     opening: null,
     lastEvaluation: null,
     fitRequest: 0,

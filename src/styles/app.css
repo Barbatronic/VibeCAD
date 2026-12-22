@@ -7734,3 +7734,68 @@ button.versions-conflict-name:hover {
   flex: none;
   overflow: visible;
 }
+
+/* ------------------------------------------------------------------ Calcul en cours, arrêté */
+.statusbar .busy-status {
+  min-width: 0;
+  max-width: 420px;
+}
+
+.statusbar .busy-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusbar .busy-stop {
+  flex: none;
+  min-height: 24px;
+  padding: 0 10px;
+}
+
+/* Pièce et étape en cours de calcul : marque fixe. Animée, elle ferait redessiner le volet en verre
+   à chaque image et ralentirait le calcul lui-même. */
+.calc-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+
+.part-list .calc-mark {
+  margin-left: 6px;
+}
+
+.overlay-banner.stopped {
+  max-width: min(760px, calc(100% - 140px));
+  flex-wrap: wrap;
+  border: 1px solid var(--warning);
+}
+
+.overlay-banner.stopped > svg {
+  color: var(--warning);
+}
+
+.stopped-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.opening-step {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.opening-card .btn {
+  pointer-events: auto;
+}
+
+.statusbar .busy-status .spinner {
+  flex: none;
+}
