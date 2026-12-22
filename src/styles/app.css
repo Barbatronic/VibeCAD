@@ -5514,6 +5514,31 @@ option.is-unfit {
   border-top: 1px solid var(--border);
 }
 
+.edge-list .edge-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Ligne survolée ou cliquée : même jaune que l'arête mise en avant dans la vue 3D. */
+.edge-list li.focused {
+  background: color-mix(in srgb, var(--vp-hover) 22%, transparent);
+}
+
+.edge-list .edge-pick[aria-pressed='true'] .edge-index {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .edge-list .edge-index {
   flex-shrink: 0;
   min-width: 1.4em;

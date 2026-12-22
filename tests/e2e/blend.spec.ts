@@ -22,6 +22,15 @@ test('congé sur des arêtes choisies à la souris, avec aperçu', async ({ page
   await expect(page.getByText('2 arêtes', { exact: true })).toBeVisible();
   // Les arêtes choisies sont surlignées, et le survol d'une arête la montre pendant l'opération.
   await expect.poll(() => page.evaluate(() => !!(window as any).vibecad.controller.viewport.chosenEdgeObject)).toBe(true);
+  // Une ligne de la liste cliquée repère son arête dans la vue ; un second clic la relâche.
+  const firstRow = page.locator('#draft-edge-list .edge-pick').first();
+  await firstRow.click();
+  await expect(firstRow).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.move(5, 5);
+  await expect.poll(() => page.evaluate(() => !!(window as any).vibecad.controller.viewport.focusedEdgeObject)).toBe(true);
+  await firstRow.click();
+  await page.mouse.move(5, 5);
+  await expect.poll(() => page.evaluate(() => !!(window as any).vibecad.controller.viewport.focusedEdgeObject)).toBe(false);
   const other = await worldToScreen(page, 60, 15, 5);
   await page.mouse.move(other.x, other.y);
   await expect.poll(() => page.evaluate(() => !!(window as any).vibecad.controller.viewport.hoverOverlay)).toBe(true);

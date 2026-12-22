@@ -675,6 +675,10 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
   const draftEdges = draft && (draft.feature.type === 'fillet' || draft.feature.type === 'chamfer' || draft.feature.type === 'flange') ? draft.feature.params.edges : [];
   const baseMesh = draft ? s.display[draft.partId]?.mesh : null;
   const chosenEdges = draftEdges.length && baseMesh ? edgeRefSegments(baseMesh, draftEdges) : [];
+  // Arête repérée depuis la liste du panneau (survolée, sinon cliquée), en avant des autres.
+  const focus = draft && s.edgeFocus?.draftId === draft.feature.id ? (s.edgeFocus.hover ?? s.edgeFocus.picked) : null;
+  const focusedRef = focus !== null ? draftEdges[focus] : undefined;
+  const focusedEdges = focusedRef && baseMesh ? edgeRefSegments(baseMesh, [focusedRef]) : [];
   // Centre de gravité de la pièce active (pièce entière : pas pendant une coupe ni une esquisse).
   const points: { at: Vec3; label: string }[] = [];
   const active = s.display[s.activePartId]?.result.analysis;
@@ -766,7 +770,7 @@ export function buildViewportInput(s: AppState, simulation: { partId: string | n
       }
     }
   }
-  return { mode: mode === 'joint' || mode === 'fastener' || mode === 'pick-fab-face' || mode === 'pick-sim-face' ? 'model' : mode, parts, tool, sketches, session, selection: cut ? [] : selection, measure, featurePicking, fitRequest: s.fitRequest, sectionFaces, points, datumPlanes, datumAxes, bendLines, images, chosenEdges, gizmo, anchors, spotlight: mode === 'model' ? spotlightId : null };
+  return { mode: mode === 'joint' || mode === 'fastener' || mode === 'pick-fab-face' || mode === 'pick-sim-face' ? 'model' : mode, parts, tool, sketches, session, selection: cut ? [] : selection, measure, featurePicking, fitRequest: s.fitRequest, sectionFaces, points, datumPlanes, datumAxes, bendLines, images, chosenEdges, focusedEdges, gizmo, anchors, spotlight: mode === 'model' ? spotlightId : null };
 }
 
 /**
@@ -1212,7 +1216,7 @@ export function ViewportHost() {
       const displayStyle = state.workspace === 'render' ? 'render' : state.displayStyle;
       return { ...built, displayStyle, render: renderSettings(state.doc.render), bare: state.workspace === 'render', edgeWidth: state.edgeWidth, zoomSpeed: state.zoomSpeed, ...(frame ? { frame } : {}) };
     },
-    [state.renderScenario, state.simulationPart, state.simulationRun, state.topologyRun, state.simulationDisplay, state.simulationDeformed, state.simulationAnimate, state.activePartId, state.doc, state.display, state.mode, state.selection, state.preview, state.fitRequest, state.workspace, state.assemblySelection, state.assemblyHand, state.fabricationTab, state.printPlate, state.printPlateId, state.printItem, state.printVariants, state.brush, state.mode.kind === 'joint' ? state.hover : null, state.section, state.sectionParts, state.showCentroid, state.unfolded, state.imageVersion, state.pendingImage, state.level, state.collisionCheck, state.collisions, state.isolatedPartId, state.isolatedEnsembleId, state.ensembleTab, state.explode, state.displayStyle, state.edgeWidth, state.zoomSpeed, state.colorMode, state.assemblyContext, state.mechanismHover, state.mechanismRun, state.mechanismTime, state.scenarioId, state.scenarioLive, state.scenarioTime, state.timelineBake, state.hoverPart, state.hoverJoint, state.sketchBase, state.showSketches, state.showDatums, state.versionView],
+    [state.renderScenario, state.simulationPart, state.simulationRun, state.topologyRun, state.simulationDisplay, state.simulationDeformed, state.simulationAnimate, state.activePartId, state.doc, state.display, state.mode, state.selection, state.preview, state.fitRequest, state.workspace, state.assemblySelection, state.assemblyHand, state.fabricationTab, state.printPlate, state.printPlateId, state.printItem, state.printVariants, state.brush, state.mode.kind === 'joint' ? state.hover : null, state.section, state.sectionParts, state.showCentroid, state.unfolded, state.imageVersion, state.pendingImage, state.level, state.collisionCheck, state.collisions, state.isolatedPartId, state.isolatedEnsembleId, state.ensembleTab, state.explode, state.displayStyle, state.edgeWidth, state.zoomSpeed, state.colorMode, state.assemblyContext, state.mechanismHover, state.mechanismRun, state.mechanismTime, state.scenarioId, state.scenarioLive, state.scenarioTime, state.timelineBake, state.hoverPart, state.hoverJoint, state.sketchBase, state.showSketches, state.showDatums, state.versionView, state.edgeFocus],
   );
   const kernel = state.kernel;
   const session = state.mode.kind === 'sketch' ? state.mode.session : null;

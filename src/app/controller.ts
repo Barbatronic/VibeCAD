@@ -753,6 +753,19 @@ export class AppController {
     void this.deps.projects?.setSetting('blendXray', on).catch(() => undefined);
   }
 
+  /**
+   * Arête de la liste des arêtes choisies mise en avant dans la vue 3D : `picked` (clic sur sa
+   * ligne, un second clic la relâche) ou `hover` (survol de la ligne) ; `null` : aucune.
+   */
+  focusDraftEdge(kind: 'picked' | 'hover', index: number | null): void {
+    if (this.state.mode.kind !== 'feature') return;
+    const draftId = this.state.mode.draft.feature.id;
+    const prev = this.state.edgeFocus?.draftId === draftId ? this.state.edgeFocus : { draftId, picked: null, hover: null };
+    const next = kind === 'picked' ? { ...prev, picked: index !== null && prev.picked === index ? null : index } : { ...prev, hover: index };
+    if (next.picked === prev.picked && next.hover === prev.hover && this.state.edgeFocus === prev) return;
+    this.set({ edgeFocus: next.picked === null && next.hover === null ? null : next });
+  }
+
   /** Épaisseur des arêtes des pièces (0,5 à 4 px), retenue sur l'appareil. */
   setEdgeWidth(width: number): void {
     const edgeWidth = Math.max(0.5, Math.min(4, Math.round(width * 2) / 2));

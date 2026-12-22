@@ -176,6 +176,8 @@ export interface ViewportInput {
   images?: { key: string; frame: Frame3D; center: Vec2; width: number; height: number; rotation: number; mirror: boolean; opacity: number; source: CanvasImageSource }[];
   /** Arêtes choisies par l'opération en cours (congé, chanfrein, bord plié) : surlignées. */
   chosenEdges?: { a: Vec3; b: Vec3 }[];
+  /** Arête choisie repérée depuis la liste du panneau : plus épaisse, couleur de survol. */
+  focusedEdges?: { a: Vec3; b: Vec3 }[];
   /** Tôlerie dépliée : lignes de pli (tirets) et leur étiquette (angle). */
   bendLines?: { a: Vec3; b: Vec3; label?: string }[];
   resultMesh?: {
@@ -633,7 +635,7 @@ export class Viewport {
     this.syncDatumPlanes(input.datumPlanes ?? [], input.datumAxes ?? []);
     this.syncBendLines(input.bendLines ?? []);
     this.syncImages(input.images ?? []);
-    this.syncChosenEdges(input.chosenEdges ?? []);
+    this.syncChosenEdges(input.chosenEdges ?? [], input.focusedEdges ?? []);
     this.syncHighlightMeshes(input.highlightMeshes ?? []);
     this.syncMeasure(input.measure);
     this.syncTrace(input.trace ?? null);
@@ -1340,23 +1342,35 @@ export class Viewport {
   }
 
   private chosenEdgeObject: LineSegments2 | null = null;
+  private focusedEdgeObject: LineSegments2 | null = null;
   private chosenEdgeKey = '';
 
-  /** Arêtes choisies de l'opération en cours, en épais, couleur de sélection, toujours visibles. */
-  private syncChosenEdges(edges: NonNullable<ViewportInput['chosenEdges']>): void {
-    const key = JSON.stringify(edges);
+  /**
+   * Arêtes choisies de l'opération en cours, en épais, couleur de sélection, toujours visibles ;
+   * celle repérée depuis le panneau par-dessus, plus épaisse, couleur de survol.
+   */
+  private syncChosenEdges(edges: NonNullable<ViewportInput['chosenEdges']>, focused: NonNullable<ViewportInput['focusedEdges']>): void {
+    const key = JSON.stringify([edges, focused]);
     if (key === this.chosenEdgeKey) return;
     this.chosenEdgeKey = key;
-    if (this.chosenEdgeObject) this.disposeOverlay(this.chosenEdgeObject);
+    for (const o of [this.chosenEdgeObject, this.focusedEdgeObject]) if (o) this.disposeOverlay(o);
     this.chosenEdgeObject = null;
-    if (edges.length) {
+    this.focusedEdgeObject = null;
+    const draw = (segments: { a: Vec3; b: Vec3 }[], color: string, width: number, order: number): LineSegments2 | null => {
+      if (!segments.length) return null;
       const geometry = new LineSegmentsGeometry();
-      geometry.setPositions(edges.flatMap((e) => [e.a.x, e.a.y, e.a.z, e.b.x, e.b.y, e.b.z]));
-      const line = new LineSegments2(geometry, this.resolved(fatLineMaterial(this.palette.selection, 5, { depthTest: false })));
-      line.renderOrder = 39;
+      geometry.setPositions(segments.flatMap((e) => [e.a.x, e.a.y, e.a.z, e.b.x, e.b.y, e.b.z]));
+      const material = this.resolved(fatLineMaterial(color, width, { depthTest: false }));
+      // Passe transparente : l'aperçu de l'opération (translucide) est dessiné dans cette passe,
+      // après les objets opaques ; sans cela il recouvre les arêtes qui passent devant la pièce.
+      material.transparent = true;
+      const line = new LineSegments2(geometry, material);
+      line.renderOrder = order;
       this.overlayGroup.add(line);
-      this.chosenEdgeObject = line;
-    }
+      return line;
+    };
+    this.chosenEdgeObject = draw(edges, this.palette.selection, 5, 39);
+    this.focusedEdgeObject = draw(focused, this.palette.hover, 8, 40);
     this.needsRender = true;
   }
 

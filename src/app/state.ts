@@ -398,6 +398,11 @@ export interface AppState {
   showDatums: boolean;
   /** Choix des arêtes d'un congé ou d'un chanfrein : arêtes cachées montrées, cliquables (retenu sur l'appareil). */
   blendXray: boolean;
+  /**
+   * Arête mise en avant dans la liste des arêtes choisies (congé, chanfrein) : celle cliquée
+   * (`picked`) et celle survolée (`hover`), par rang dans la liste ; valable pour l'étape `draftId`.
+   */
+  edgeFocus: { draftId: Id; picked: number | null; hover: number | null } | null;
   dialog: Dialog | null;
   helpOpen: boolean;
   /** Écran étroit : panneau des pièces ouvert par-dessus la vue (tiroir). */
@@ -520,6 +525,7 @@ export function initialState(): AppState {
     sketchClipboard: null,
     showDatums: true,
     blendXray: true,
+    edgeFocus: null,
     dialog: null,
     helpOpen: false,
     leftPanelOpen: false,
