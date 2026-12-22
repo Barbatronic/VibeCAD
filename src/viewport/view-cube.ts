@@ -4,33 +4,39 @@
  * arête, vue isométrique d'un coin). Conventions FreeCAD : Z vers le haut, la face « Face » regarde
  * vers −Y.
  *
- * Le cube 2 × 2 × 2 est découpé en 3 × 3 × 3 morceaux (sans celui du centre) : 6 faces, 12 arêtes,
- * 8 coins ; chaque morceau porte sa direction (i, j, k) ∈ {−1, 0, 1}³.
+ * Cube 2 × 2 × 2 aux arêtes chanfreinées : chaque facette est un morceau cliquable (6 faces,
+ * 12 arêtes, 8 coins) et porte sa direction (i, j, k) ∈ {−1, 0, 1}³. L'éclairage suit la caméra :
+ * la face regardée est la plus claire, le relief reste lisible sous tous les angles.
  */
 import {
-  BoxGeometry,
+  AmbientLight,
   BufferGeometry,
   CanvasTexture,
   Color,
+  CylinderGeometry,
+  DirectionalLight,
+  Float32BufferAttribute,
   EdgesGeometry,
   LineBasicMaterial,
   LineSegments,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshLambertMaterial,
   OrthographicCamera,
   PlaneGeometry,
   Raycaster,
   Scene,
   Sprite,
   SpriteMaterial,
+  SRGBColorSpace,
   Vector2,
   Vector3,
 } from 'three';
 import type { ViewportPalette } from './colors';
 
-/** Largeur des arêtes et coins (le cube va de −1 à 1). */
-const BEVEL = 0.32;
+/** Largeur des chanfreins, vus de face (le cube va de −1 à 1). */
+const BEVEL = 0.3;
 
 const FACE_NAMES: Record<string, string> = {
   '0,0,1': 'Dessus',
@@ -41,11 +47,44 @@ const FACE_NAMES: Record<string, string> = {
   '-1,0,0': 'Gauche',
 };
 
+const AXES = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
+/** Longueur dessinée d'un axe, depuis le bord du cube, et écart entre l'axe et l'arête qu'il longe. */
+const AXIS_LENGTH = 2.3;
+const AXIS_GAP = 1.16;
+
 export interface ViewCubePiece {
   dir: [number, number, number];
-  mesh: Mesh<BoxGeometry, MeshBasicMaterial>;
+  mesh: Mesh<BufferGeometry, MeshLambertMaterial>;
+  /** Centre de la facette. */
+  center: Vector3;
   /** Nom des vues voisines (« Face », « Face + Dessus »…), pour l'infobulle. */
   label: string;
+}
+
+/** Sommets de la facette d'une direction : un carré (face), un rectangle (arête) ou un triangle (coin). */
+function facet(dir: [number, number, number]): { geometry: BufferGeometry; center: Vector3 } {
+  const inner = 1 - BEVEL;
+  const points: Vector3[] = [];
+  const free = [0, 1, 2].filter((a) => dir[a] === 0);
+  for (const out of [0, 1, 2].filter((a) => dir[a] !== 0)) {
+    for (let m = 0; m < 1 << free.length; m++) {
+      const v = dir.map((d, a) => d * (a === out ? 1 : inner));
+      free.forEach((a, i) => (v[a] = m & (1 << i) ? inner : -inner));
+      points.push(new Vector3(v[0], v[1], v[2]));
+    }
+  }
+  const center = points.reduce((s, q) => s.add(q), new Vector3()).divideScalar(points.length);
+  const normal = new Vector3(...dir).normalize();
+  // Sommets rangés autour du centre, dans le sens direct vu de l'extérieur.
+  const u = points[0]!.clone().sub(center).normalize();
+  const w = normal.clone().cross(u);
+  const angle = (q: Vector3) => Math.atan2(q.clone().sub(center).dot(w), q.clone().sub(center).dot(u));
+  points.sort((a, b) => angle(a) - angle(b));
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(points.flatMap((q) => [q.x, q.y, q.z]), 3));
+  geometry.setAttribute('normal', new Float32BufferAttribute(points.flatMap(() => [normal.x, normal.y, normal.z]), 3));
+  geometry.setIndex(points.length === 3 ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]);
+  return { geometry, center };
 }
 
 /** Haut de l'écran pour une direction de vue : +Z, sauf vue de dessus (+Y) ou de dessous (−Y). */
@@ -56,8 +95,10 @@ export function viewUp(dir: [number, number, number]): Vector3 {
 
 export class ViewCube {
   readonly scene = new Scene();
-  readonly camera = new OrthographicCamera(-2.45, 2.45, 2.45, -2.45, 0.1, 20);
+  readonly camera = new OrthographicCamera(-2.3, 2.3, 2.3, -2.3, 0.1, 20);
   readonly pieces: ViewCubePiece[] = [];
+  private readonly axes: { dir: Vector3; rod: Mesh; letter: Sprite }[] = [];
+  private readonly light = new DirectionalLight('#ffffff', 1.5);
   private hovered: ViewCubePiece | null = null;
   private readonly raycaster = new Raycaster();
   private colors = { face: new Color(), edge: new Color(), hover: new Color() };
@@ -67,14 +108,11 @@ export class ViewCube {
       for (let j = -1; j <= 1; j++)
         for (let k = -1; k <= 1; k++) {
           if (!i && !j && !k) continue;
-          const size = [i, j, k].map((d) => (d ? BEVEL : 2 - 2 * BEVEL)) as [number, number, number];
-          const geometry = new BoxGeometry(...size);
-          const mesh = new Mesh(geometry, new MeshBasicMaterial());
-          mesh.position.set(...([i, j, k].map((d) => d * (1 - BEVEL / 2)) as [number, number, number]));
-          const outline = new LineSegments(new EdgesGeometry(geometry), new LineBasicMaterial({ transparent: true, opacity: 0.35 }));
-          mesh.add(outline);
-          this.scene.add(mesh);
           const dir: [number, number, number] = [i, j, k];
+          const { geometry, center } = facet(dir);
+          const mesh = new Mesh(geometry, new MeshLambertMaterial());
+          mesh.add(new LineSegments(new EdgesGeometry(geometry), new LineBasicMaterial({ transparent: true, opacity: 0.22 })));
+          this.scene.add(mesh);
           const names = [
             [i, 0, 0],
             [0, j, 0],
@@ -82,8 +120,9 @@ export class ViewCube {
           ]
             .filter((d) => d.some(Boolean))
             .map((d) => FACE_NAMES[d.join(',')]!);
-          this.pieces.push({ dir, mesh, label: names.join(' + ') });
+          this.pieces.push({ dir, mesh, center, label: names.join(' + ') });
         }
+    this.scene.add(new AmbientLight('#ffffff', 1.9), this.light, this.light.target);
     // Noms des faces, lisibles quand on regarde la face de l'extérieur, le haut de l'écran en haut.
     for (const [key, name] of Object.entries(FACE_NAMES)) {
       const n = new Vector3(...(key.split(',').map(Number) as [number, number, number]));
@@ -95,21 +134,15 @@ export class ViewCube {
       label.renderOrder = 1;
       this.scene.add(label);
     }
-    // Axes X, Y, Z le long des arêtes qui partent du coin (−1, −1, −1).
-    const corner = new Vector3(-1.02, -1.02, -1.02);
-    (['x', 'y', 'z'] as const).forEach((axis, a) => {
-      const d = new Vector3(a === 0 ? 1 : 0, a === 1 ? 1 : 0, a === 2 ? 1 : 0);
-      const geometry = new BufferGeometry().setFromPoints([corner, corner.clone().addScaledVector(d, 2.55)]);
-      const line = new LineSegments(geometry, new LineBasicMaterial({ depthTest: false }));
-      line.userData.axis = axis;
-      line.renderOrder = 2;
-      this.scene.add(line);
-      const sprite = new Sprite(new SpriteMaterial({ depthTest: false }));
-      sprite.position.copy(corner.clone().addScaledVector(d, 2.85));
-      sprite.scale.set(0.5, 0.5, 1);
-      sprite.userData.axis = axis;
-      sprite.renderOrder = 3;
-      this.scene.add(sprite);
+    // Axes X, Y, Z : chacun longe une arête du cube, choisie selon la vue (voir `placeAxes`).
+    (['x', 'y', 'z'] as const).forEach((axis) => {
+      const rod = new Mesh(new CylinderGeometry(0.035, 0.035, AXIS_LENGTH, 12), new MeshBasicMaterial());
+      rod.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), AXES[axis]);
+      const letter = new Sprite(new SpriteMaterial());
+      letter.scale.set(0.5, 0.5, 1);
+      rod.userData.axis = letter.userData.axis = axis;
+      this.scene.add(rod, letter);
+      this.axes.push({ dir: AXES[axis], rod, letter });
     });
     this.setPalette(palette);
   }
@@ -118,11 +151,11 @@ export class ViewCube {
   setPalette(palette: ViewportPalette): void {
     const dark = new Color(palette.background).getHSL({ h: 0, s: 0, l: 0 }).l < 0.5;
     this.colors = {
-      face: new Color(dark ? '#4a5566' : '#ffffff'),
-      edge: new Color(dark ? '#3a4352' : '#dfe5ee'),
-      hover: new Color(palette.hover),
+      face: new Color(dark ? '#56637a' : '#fbfcfe'),
+      edge: new Color(dark ? '#465268' : '#d3dbe7'),
+      hover: new Color(palette.sketchHover).lerp(new Color(dark ? '#1b2129' : '#ffffff'), 0.35),
     };
-    const ink = dark ? '#eef2f7' : '#2b3442';
+    const ink = dark ? '#f1f5fa' : '#27313f';
     for (const p of this.pieces) {
       p.mesh.material.color.copy(p === this.hovered ? this.colors.hover : p.dir.filter(Boolean).length === 1 ? this.colors.face : this.colors.edge);
       ((p.mesh.children[0] as LineSegments).material as LineBasicMaterial).color.set(ink);
@@ -136,10 +169,10 @@ export class ViewCube {
         m.needsUpdate = true;
       }
       const axis = o.userData.axis as 'x' | 'y' | 'z' | undefined;
-      if (axis && o instanceof LineSegments) (o.material as LineBasicMaterial).color.set(axisColor[axis]);
+      if (axis && o instanceof Mesh) (o.material as MeshBasicMaterial).color.set(axisColor[axis]);
       if (axis && o instanceof Sprite) {
         o.material.map?.dispose();
-        o.material.map = letterTexture(axis.toUpperCase(), axisColor[axis]);
+        o.material.map = letterTexture(axis.toUpperCase(), axisColor[axis], palette.background);
         o.material.needsUpdate = true;
       }
     }
@@ -151,6 +184,36 @@ export class ViewCube {
     this.camera.up.copy(up);
     this.camera.lookAt(0, 0, 0);
     this.camera.updateMatrixWorld();
+    // Lumière au-dessus de l'épaule gauche de l'observateur.
+    this.light.position.set(-2.2, 3, 5).applyQuaternion(this.camera.quaternion);
+    this.placeAxes();
+  }
+
+  /**
+   * Chaque axe longe l'arête du contour la plus basse à l'écran (la plus à gauche pour un axe
+   * vertical) : il reste à côté du cube et ne barre aucune face. Vu en bout, il est caché.
+   */
+  private placeAxes(): void {
+    const view = this.camera.position.clone().normalize();
+    const right = new Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    const up = new Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    for (const { dir, rod, letter } of this.axes) {
+      rod.visible = letter.visible = Math.abs(dir.dot(view)) < 0.97;
+      if (!rod.visible) continue;
+      const vertical = Math.abs(dir.dot(up)) > Math.abs(dir.dot(right));
+      const [s, t] = [new Vector3(dir.y, dir.z, dir.x), new Vector3(dir.z, dir.x, dir.y)];
+      let side = new Vector3();
+      let best = Infinity;
+      for (const a of [-1, 1])
+        for (const b of [-1, 1]) {
+          const at = s.clone().multiplyScalar(a * AXIS_GAP).addScaledVector(t, b * AXIS_GAP);
+          const [x, y] = [at.dot(right), at.dot(up)];
+          const score = vertical ? x + 0.05 * y : y + 0.05 * x;
+          if (score < best - 1e-6) [best, side] = [score, at];
+        }
+      rod.position.copy(side).addScaledVector(dir, AXIS_LENGTH / 2 - 1);
+      letter.position.copy(side).addScaledVector(dir, AXIS_LENGTH - 1 + 0.26);
+    }
   }
 
   /** Morceau sous un point du cube (coordonnées normalisées −1 → 1 dans son carré). */
@@ -173,43 +236,48 @@ export class ViewCube {
     return true;
   }
 
-  /** Position (coordonnées normalisées du carré) du centre extérieur d'un morceau : pour les tests. */
+  /** Position (coordonnées normalisées du carré) du centre d'un morceau : pour les tests. */
   project(dir: [number, number, number]): { x: number; y: number } {
-    const p = new Vector3(...dir.map((d) => d * 0.999)).project(this.camera);
+    const piece = this.pieces.find((q) => q.dir.every((d, i) => d === dir[i]))!;
+    const p = piece.center.clone().project(this.camera);
     return { x: p.x, y: p.y };
   }
 }
 
 function labelTexture(text: string, color: string): CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
+  canvas.width = canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  let size = 72;
+  let size = 150;
   do {
-    ctx.font = `800 ${size}px system-ui, sans-serif`;
-    size -= 4;
-  } while (ctx.measureText(text.toUpperCase()).width > 230 && size > 20);
-  ctx.fillText(text.toUpperCase(), 128, 132);
+    ctx.font = `600 ${size}px system-ui, sans-serif`;
+    size -= 6;
+  } while (ctx.measureText(text).width > 480 && size > 40);
+  ctx.fillText(text, 256, 264);
   const texture = new CanvasTexture(canvas);
-  texture.anisotropy = 4;
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 8;
   return texture;
 }
 
-function letterTexture(letter: string, color: string): CanvasTexture {
+/** Lettre d'axe : la couleur de l'axe, cernée pour rester lisible sur la grille et sur le modèle. */
+function letterTexture(letter: string, color: string, halo: string): CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 64;
+  canvas.width = canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(32, 32, 26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 34px system-ui, sans-serif';
+  ctx.font = '700 84px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(letter, 32, 34);
-  return new CanvasTexture(canvas);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = halo;
+  ctx.strokeText(letter, 64, 68);
+  ctx.fillStyle = color;
+  ctx.fillText(letter, 64, 68);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
 }
